@@ -1,0 +1,27 @@
+# Android / Gradle
+android/.gradle/
+android/**/build/
+android/**/.cxx/
+android/local.properties
+*.apk
+*.aab
+
+# .NET / Visual Studio
+windows/**/bin/
+windows/**/obj/
+windows/**/packages/
+.vs/
+*.user
+*.suo
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local secrets and verified third-party binaries (do not commit)
+*.pfx
+*.snk
+secrets/
+vendor/hidmaestro/*.zip

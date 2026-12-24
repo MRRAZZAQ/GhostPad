@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Companion.App/Companion.App.csproj" />
+    <Project Path="src/Companion.Core/Companion.Core.csproj" />
+    <Project Path="src/Companion.Net/Companion.Net.csproj" />
+    <Project Path="src/Companion.Protocol/Companion.Protocol.csproj" />
+    <Project Path="src/Companion.VirtualPad/Companion.VirtualPad.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Companion.Net.Tests/Companion.Net.Tests.csproj" />
+    <Project Path="tests/Companion.Protocol.Tests/Companion.Protocol.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/VectorGenerator/VectorGenerator.csproj" />
+  </Folder>
+</Solution>
