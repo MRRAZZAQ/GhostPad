@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Companion.Core;
 using HIDMaestro;
 using System.Runtime.Versioning;
@@ -12,8 +13,11 @@ namespace Companion.VirtualPad;
 public sealed class HidMaestroVirtualPadBackend : IVirtualPadBackend
 {
     private readonly object _gate = new();
+    private readonly object _rumbleGate = new();
     private HMContext? _context;
     private HMController? _controller;
+    private RumbleCommand? _lastRumble;
+    private long _lastRumbleTicks;
     private bool _disposed;
 
     public string DisplayName => "HIDMaestro Xbox 360 virtual controller";
@@ -43,6 +47,7 @@ public sealed class HidMaestroVirtualPadBackend : IVirtualPadBackend
                 controller.OutputReceived += OnOutputReceived;
                 _context = context;
                 _controller = controller;
+                lock (_rumbleGate) _lastRumble = null;
             }
             catch
             {
@@ -62,6 +67,7 @@ public sealed class HidMaestroVirtualPadBackend : IVirtualPadBackend
             context = _context;
             _controller = null;
             _context = null;
+            lock (_rumbleGate) _lastRumble = null;
         }
 
         if (controller is not null)
@@ -88,9 +94,10 @@ public sealed class HidMaestroVirtualPadBackend : IVirtualPadBackend
                 Hat = (HMHat)Math.Clamp(state.Dpad, (byte)0, (byte)8)
             };
             hidState.Axes[HMAxis.X] = NormalizeStick(state.LeftX);
-            hidState.Axes[HMAxis.Y] = NormalizeStick(state.LeftY);
+            // Protocol uses +Y up (XInput); HID axes use 0 = up, 1 = down.
+            hidState.Axes[HMAxis.Y] = NormalizeInvertedStick(state.LeftY);
             hidState.Axes[HMAxis.Rx] = NormalizeStick(state.RightX);
-            hidState.Axes[HMAxis.Ry] = NormalizeStick(state.RightY);
+            hidState.Axes[HMAxis.Ry] = NormalizeInvertedStick(state.RightY);
             hidState.Axes[HMAxis.Vx] = state.LeftTrigger / 255f;
             hidState.Axes[HMAxis.Vy] = state.RightTrigger / 255f;
             _controller.SubmitState(in hidState);
@@ -118,10 +125,7 @@ public sealed class HidMaestroVirtualPadBackend : IVirtualPadBackend
         ReadOnlySpan<byte> data = packet.Data.Span;
         if (data.Length != 5 || data[0] != 0x00 || data[4] != 0x02) return;
 
-        byte left = data[2];
-        byte right = data[3];
-        byte mode = left == 0 && right == 0 ? (byte)2 : (byte)1;
-        RumbleReceived?.Invoke(this, new RumbleCommand(left, right, ushort.MaxValue, mode));
+        PublishRumble(data[2], data[3]);
     }
 
     private void OnOutputDecoded(object? sender, HMOutputDecodedEventArgs e)
@@ -132,14 +136,39 @@ public sealed class HidMaestroVirtualPadBackend : IVirtualPadBackend
             return;
         }
 
-        byte left = ToMotor(leftValue);
-        byte right = ToMotor(rightValue);
-        byte mode = left == 0 && right == 0 ? (byte)2 : (byte)1;
-        RumbleReceived?.Invoke(this, new RumbleCommand(left, right, ushort.MaxValue, mode));
+        PublishRumble(ToMotor(leftValue), ToMotor(rightValue));
+    }
+
+    /// <summary>
+    /// HIDMaestro can raise OutputReceived and OutputDecoded for the same physical
+    /// rumble packet. Suppress identical events arriving within 100 ms.
+    /// </summary>
+    private void PublishRumble(byte left, byte right)
+    {
+        var command = new RumbleCommand(left, right, ushort.MaxValue, left == 0 && right == 0 ? (byte)2 : (byte)1);
+        long now = Stopwatch.GetTimestamp();
+        lock (_rumbleGate)
+        {
+            if (_lastRumble is not null &&
+                now - _lastRumbleTicks < Stopwatch.Frequency / 10 &&
+                _lastRumble.Left == command.Left &&
+                _lastRumble.Right == command.Right &&
+                _lastRumble.Mode == command.Mode)
+            {
+                return;
+            }
+            _lastRumble = command;
+            _lastRumbleTicks = now;
+        }
+
+        RumbleReceived?.Invoke(this, command);
     }
 
     private static float NormalizeStick(short value) =>
         0.5f + (value < 0 ? value / 32768f : value / 32767f) * 0.5f;
+
+    private static float NormalizeInvertedStick(short value) =>
+        1f - NormalizeStick(value);
 
     private static byte ToMotor(object? value)
     {

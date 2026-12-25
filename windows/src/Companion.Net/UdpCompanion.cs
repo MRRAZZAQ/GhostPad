@@ -142,8 +142,14 @@ public sealed class UdpCompanion : IDisposable
             catch (ObjectDisposedException) { break; }
             catch (SocketException ex)
             {
+                if (token.IsCancellationRequested) break;
                 _logger.Warning("Network", $"UDP receive failed: {ex.Message}");
                 continue;
+            }
+            catch (Exception ex) when (token.IsCancellationRequested)
+            {
+                _logger.Debug("Network", $"UDP receive stopped: {ex.Message}");
+                break;
             }
 
             try
@@ -259,7 +265,7 @@ public sealed class UdpCompanion : IDisposable
                 // phone's first active-session timeout window.
                 _sessions.Touch(result.Session!);
 
-                Send(PacketCodec.EncodePairResponse(
+                bool pairResponseSent = Send(PacketCodec.EncodePairResponse(
                     result.ServerNonce!,
                     result.ProvisioningKey!,
                     0,
@@ -268,6 +274,18 @@ public sealed class UdpCompanion : IDisposable
                 lock (_pingGate)
                 {
                     _awaitingPong = false;
+                }
+
+                if (!pairResponseSent)
+                {
+                    // The phone never learned the session key, so roll back the
+                    // busy session and backend instead of blocking its retry.
+                    try { _backend.Disconnect(); }
+                    catch (Exception ex) { _logger.Error("VirtualPad", "Backend rollback failed", ex); }
+                    _sessions.ClearSession("PAIR_RESPONSE could not be delivered");
+                    _statistics.RecordDropped();
+                    _logger.Warning("Network", $"PAIR_RESPONSE delivery failed for session {result.Session.Id}; rolled back");
+                    break;
                 }
 
                 _logger.Info("Network", $"PAIR_RESPONSE success for session {result.Session.Id} -> {remote}");
@@ -509,33 +527,42 @@ public sealed class UdpCompanion : IDisposable
             }
             catch (OperationCanceledException) { break; }
 
-            if (_sessions.CheckTimeout(out CompanionSession? expired))
+            try
             {
-                try { _backend.Disconnect(); }
-                catch (Exception ex) { _logger.Error("VirtualPad", "Backend disconnect on timeout failed", ex); }
-
-                lock (_pingGate) _awaitingPong = false;
-                _logger.Warning("VirtualPad", $"Virtual pad disconnected after timeout of session {expired!.Id}");
-            }
-
-            CompanionSession? session = _sessions.ActiveSession;
-            if (session is null) continue;
-
-            bool sendPing;
-            lock (_pingGate)
-            {
-                if (_awaitingPong && Stopwatch.GetTimestamp() - _pingTimestamp > _pingIntervalTicks)
+                if (_sessions.CheckTimeout(out CompanionSession? expired))
                 {
-                    _awaitingPong = false;
-                    _statistics.RecordDropped();
-                    _logger.Debug("Network", "PONG not received before next heartbeat window");
+                    try { _backend.Disconnect(); }
+                    catch (Exception ex) { _logger.Error("VirtualPad", "Backend disconnect on timeout failed", ex); }
+
+                    lock (_pingGate) _awaitingPong = false;
+                    _logger.Warning("VirtualPad", $"Virtual pad disconnected after timeout of session {expired!.Id}");
                 }
 
-                sendPing = !_awaitingPong;
-            }
+                CompanionSession? session = _sessions.ActiveSession;
+                if (session is null) continue;
 
-            if (sendPing) SendPing(session);
-            SendStatus(session);
+                bool sendPing;
+                lock (_pingGate)
+                {
+                    if (_awaitingPong && Stopwatch.GetTimestamp() - _pingTimestamp > _pingIntervalTicks)
+                    {
+                        _awaitingPong = false;
+                        _statistics.RecordDropped();
+                        _logger.Debug("Network", "PONG not received before next heartbeat window");
+                    }
+
+                    sendPing = !_awaitingPong;
+                }
+
+                if (sendPing) SendPing(session);
+                SendStatus(session);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex)
+            {
+                // A single failed monitor tick must never kill timeout enforcement.
+                _logger.Warning("Network", $"Monitor tick failed: {ex.Message}");
+            }
         }
     }
 
@@ -557,12 +584,13 @@ public sealed class UdpCompanion : IDisposable
 
         try
         {
-            Send(packet, session.Endpoint);
+            if (!Send(packet, session.Endpoint))
+                lock (_pingGate) _awaitingPong = false;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             lock (_pingGate) _awaitingPong = false;
-            throw;
+            _logger.Warning("Network", $"Failed to send PING: {ex.Message}");
         }
     }
 
@@ -584,11 +612,7 @@ public sealed class UdpCompanion : IDisposable
                 status);
             Send(packet, session.Endpoint);
         }
-        catch (ProtocolException ex)
-        {
-            _logger.Warning("Network", $"Failed to encode STATUS: {ex.Message}");
-        }
-        catch (SocketException ex)
+        catch (Exception ex)
         {
             _logger.Warning("Network", $"Failed to send STATUS: {ex.Message}");
         }
@@ -632,19 +656,22 @@ public sealed class UdpCompanion : IDisposable
         }
     }
 
-    private void Send(byte[] datagram, IPEndPoint endpoint)
+    /// <summary>Returns false if the datagram could not be delivered.</summary>
+    private bool Send(byte[] datagram, IPEndPoint endpoint)
     {
         UdpClient? socket = _socket;
-        if (socket is null) return;
+        if (socket is null) return false;
 
         try
         {
             lock (_sendGate) socket.Send(datagram, datagram.Length, endpoint);
+            return true;
         }
-        catch (ObjectDisposedException) { }
+        catch (ObjectDisposedException) { return false; }
         catch (SocketException ex)
         {
             _logger.Warning("Network", $"UDP send to {endpoint} failed: {ex.Message}");
+            return false;
         }
     }
 

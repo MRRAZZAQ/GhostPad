@@ -18,6 +18,7 @@ class GamepadInputState(
     private var rightY = 0f
     private var leftTrigger = 0f
     private var rightTrigger = 0f
+    private var invertY = false
 
     @Synchronized fun setButton(mask: Int, pressed: Boolean) {
         buttons = if (pressed) buttons or mask else buttons and mask.inv()
@@ -45,13 +46,17 @@ class GamepadInputState(
         this.sensitivity = sensitivity.coerceIn(0.25f, 2f)
     }
 
+    @Synchronized fun setInvertY(enabled: Boolean) {
+        invertY = enabled
+    }
+
     @Synchronized fun snapshot(): GamepadState = GamepadState(
         buttons = buttons,
         dpad = dpad,
         leftX = stickToShort(leftX),
-        leftY = stickToShort(leftY),
+        leftY = stickToShort(if (invertY) -leftY else leftY),
         rightX = stickToShort(rightX),
-        rightY = stickToShort(rightY),
+        rightY = stickToShort(if (invertY) -rightY else rightY),
         leftTrigger = (leftTrigger * 255f).toInt(),
         rightTrigger = (rightTrigger * 255f).toInt(),
         timestampMs = (System.nanoTime() / 1_000_000L) and 0xFFFF_FFFFL

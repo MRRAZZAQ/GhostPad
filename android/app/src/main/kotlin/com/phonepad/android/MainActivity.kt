@@ -18,6 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -46,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var haptics: PhoneHaptics
     private lateinit var preferences: ControllerPreferences
     private var session: PhoneSessionClient? = null
+    @Volatile private var sessionEpoch = 0
     private var wifiLock: WifiManager.WifiLock? = null
     private var connected = false
 
@@ -63,6 +65,7 @@ class MainActivity : Activity() {
         val saved = preferences.read()
         haptics.intensity = saved.hapticIntensityPercent
         input.configure(saved.deadZonePercent / 100f, saved.sensitivityPercent / 100f)
+        input.setInvertY(saved.invertStickY)
         setContentView(buildLayout())
         session = newSession()
     }
@@ -213,7 +216,9 @@ class MainActivity : Activity() {
             showStatus("Drag to move. Use size +/- and Hide/Show for the selected control.")
             refreshHideButton()
         } else {
-            showStatus(if (connected) "Connected controller ready" else "Ready")
+            val hiddenCount = controls.hiddenCount()
+            val hiddenNote = if (hiddenCount > 0) " • $hiddenCount hidden" else ""
+            showStatus((if (connected) "Connected controller ready" else "Controller ready") + hiddenNote)
         }
     }
 
@@ -223,30 +228,40 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun newSession(): PhoneSessionClient = PhoneSessionClient(
-        input = { input.snapshot() },
-        listener = object : PhoneSessionListener {
-            override fun onStatus(message: String) = showStatus(message)
-                        override fun onConnected(pcName: String) {
-                holdLowLatencyWifi()
-                connected = true
-                runOnUiThread { styleConnectButton() }
-                showStatus("Connected to $pcName - ready")
-            }
-            override fun onDisconnected(reason: String) {
-                releaseLowLatencyWifi()
-                haptics.stop()
-                connected = false
-                runOnUiThread {
-                    styleConnectButton()
-                    if (::controls.isInitialized) controls.reset()
+    private fun newSession(): PhoneSessionClient {
+        val epoch = ++sessionEpoch
+        return PhoneSessionClient(
+            input = { input.snapshot() },
+            listener = object : PhoneSessionListener {
+                private fun isCurrent(): Boolean = sessionEpoch == epoch
+                override fun onStatus(message: String) {
+                    if (isCurrent()) showStatus(message)
                 }
-                showStatus("Disconnected - $reason")
+                override fun onConnected(pcName: String) {
+                    if (!isCurrent()) return
+                    holdLowLatencyWifi()
+                    connected = true
+                    runOnUiThread { styleConnectButton() }
+                    showStatus("Connected to $pcName - ready")
+                }
+                override fun onDisconnected(reason: String) {
+                    if (!isCurrent()) return
+                    releaseLowLatencyWifi()
+                    haptics.stop()
+                    connected = false
+                    runOnUiThread {
+                        styleConnectButton()
+                        if (::controls.isInitialized) controls.reset()
+                    }
+                    showStatus("Disconnected - $reason")
+                }
+                override fun onRumble(command: RumbleCommand) {
+                    if (isCurrent()) haptics.apply(command)
+                }
+                override fun onServerStatus(status: StatusInfo) = Unit
             }
-            override fun onRumble(command: RumbleCommand) = haptics.apply(command)
-            override fun onServerStatus(statusInfo: StatusInfo) = Unit
-        }
-    )
+        )
+    }
 
     private fun showConnectionDialog() {
         val form = LinearLayout(this).apply {
@@ -342,6 +357,16 @@ class MainActivity : Activity() {
         body.addView(hapticLabel); body.addView(hapticsSlider)
         body.addView(deadZoneLabel); body.addView(deadZone)
         body.addView(sensitivityLabel); body.addView(sensitivity)
+        body.addView(CheckBox(this).apply {
+            text = "Invert both stick Y axes"
+            setTextColor(0xFFDDE8F4.toInt())
+            buttonTintList = ColorStateList.valueOf(0xFF62D9EE.toInt())
+            isChecked = saved.invertStickY
+            setOnCheckedChangeListener { _, enabled ->
+                input.setInvertY(enabled)
+                preferences.saveInvertStickY(enabled)
+            }
+        })
         var settingsDialog: AlertDialog? = null
         fun settingsAction(label: String, primary: Boolean = false, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit): Button =
             Button(this).apply {
@@ -446,6 +471,7 @@ class MainActivity : Activity() {
             if (preferences.activateProfile(name)) {
                 val settings = preferences.read()
                 input.configure(settings.deadZonePercent / 100f, settings.sensitivityPercent / 100f)
+                input.setInvertY(settings.invertStickY)
                 haptics.intensity = settings.hapticIntensityPercent
                 controls.reloadLayoutFromPreferences()
                 showStatus("Profile loaded · $name")
@@ -563,18 +589,19 @@ class MainActivity : Activity() {
     }
 
     private fun onConnectButton() {
-        if (connected) confirmDisconnect() else showConnectionDialog()
+        if (!connected) showConnectionDialog()
     }
 
     private fun styleConnectButton() {
         if (!::connectButton.isInitialized) return
-        val primary = !connected
-        connectButton.text = if (connected) "Disconnect" else "Connect"
-        connectButton.setTextColor(if (primary) 0xFF06131B.toInt() else 0xFFFFD9DE.toInt())
-        val colors = if (primary) intArrayOf(0xFF83E9F7.toInt(), 0xFF4CC9E0.toInt()) else intArrayOf(0xFF4A2831.toInt(), 0xFF331C23.toInt())
-        val shape = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors).apply {
+        // Disconnect is only available in Settings to prevent accidental taps during play.
+        connectButton.visibility = if (connected) View.GONE else View.VISIBLE
+        connectButton.text = "Connect"
+        connectButton.setTextColor(0xFF06131B.toInt())
+        val shape = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xFF83E9F7.toInt(), 0xFF4CC9E0.toInt())).apply {
             cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), if (primary) 0xFF9CF1FC.toInt() else 0xFF7A4452.toInt())
+            setStroke(dp(1), 0xFF9CF1FC.toInt())
         }
         connectButton.background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), shape, null)
     }

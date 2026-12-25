@@ -11,7 +11,7 @@
 - **Customizable layout:** **Arrange** mode lets you drag, resize, and **Hide/Show** individual controls; hidden controls vanish during play and can be restored anytime. Layouts and visibility are saved per profile and survive restarts. `Reset` restores defaults.
 - **Practical D-pad:** large touch area, center dead zone, and 4-way cardinal input (up/down/left/right) to prevent accidental or diagonal presses.
 - **Polished fullscreen landscape UI:** clean dark gradient styling with live connection status, branded header, and consistent dialogs/buttons.
-- **Profiles & tuning:** per-game profiles with saved placements, stick dead zone, sensitivity, and vibration intensity; runtime haptic capability detection and Soft/Medium/Strong vibration test.
+- **Profiles & tuning:** per-game profiles with saved placements, stick dead zone, sensitivity, and vibration intensity; optional global Y-axis inversion; runtime haptic capability detection and Soft/Medium/Strong vibration test.
 - **Easy connection:** automatic local discovery, six-digit PIN pairing with AES-256-GCM encryption, manual PC LAN address fallback, and automatic reconnection when the companion restarts.
 - **Physical pad untouched:** the phone appears as a virtual XInput controller in slot 0 while the physical Cosmic Byte pad stays fully functional in slot 1; no physical controller drivers or settings are modified.
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Runtime.Versioning;
 using System.Security.Principal;
@@ -17,6 +18,8 @@ internal static class Program
     [SupportedOSPlatform("windows10.0.26100")]
     private static async Task<int> Main(string[] args)
     {
+        DisableQuickEdit();
+
         if (args.Length == 1 && (args[0] is "--help" or "-h"))
         {
             PrintUsage();
@@ -136,12 +139,14 @@ internal static class Program
                (bytes[0] == 192 && bytes[1] == 168);
     }
 
+    [SupportedOSPlatform("windows")]
     private static bool IsAdministrator()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
+    [SupportedOSPlatform("windows")]
     private static int RelaunchElevated(string[] args)
     {
         string? executable = Environment.ProcessPath;
@@ -181,6 +186,40 @@ internal static class Program
         Console.WriteLine("  --null-backend     Use the hardware-free test backend");
         Console.WriteLine("  --help             Show this help");
     }
+
+    /// <summary>
+    /// Windows console Quick Edit mode blocks the whole process when the user clicks the window.
+    /// That makes the companion look "idle" and prevents network processing until the selection is cleared.
+    /// </summary>
+    private static void DisableQuickEdit()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            IntPtr handle = GetStdHandle(STD_INPUT_HANDLE);
+            if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return;
+            if (!GetConsoleMode(handle, out uint mode)) return;
+            uint newMode = (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS;
+            SetConsoleMode(handle, newMode);
+        }
+        catch
+        {
+            // Best effort: console may be unavailable when launched without one.
+        }
+    }
+
+    private const int STD_INPUT_HANDLE = -10;
+    private const uint ENABLE_QUICK_EDIT_MODE = 0x0040;
+    private const uint ENABLE_EXTENDED_FLAGS = 0x0080;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
 
     private sealed record Options(string Pin, int Port, string? LogPath, string PcName, bool UseNullBackend)
     {

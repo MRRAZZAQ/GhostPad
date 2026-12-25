@@ -8,7 +8,8 @@ data class ControllerSettings(
     val lastHost: String,
     val deadZonePercent: Int,
     val sensitivityPercent: Int,
-    val hapticIntensityPercent: Int
+    val hapticIntensityPercent: Int,
+    val invertStickY: Boolean
 )
 
 data class ControlPlacement(val x: Float, val y: Float, val sizePercent: Int, val visible: Boolean = true)
@@ -30,11 +31,14 @@ class ControllerPreferences(context: Context) {
             lastHost = store.getString("last_host", "") ?: "",
             deadZonePercent = profile?.deadZonePercent ?: store.getInt("dead_zone", 8).coerceIn(0, 30),
             sensitivityPercent = profile?.sensitivityPercent ?: store.getInt("sensitivity", 100).coerceIn(50, 200),
-            hapticIntensityPercent = profile?.hapticIntensityPercent ?: store.getInt("haptic_intensity", 100).coerceIn(0, 100)
+            hapticIntensityPercent = profile?.hapticIntensityPercent ?: store.getInt("haptic_intensity", 100).coerceIn(0, 100),
+            invertStickY = store.getBoolean("invert_stick_y", false)
         )
     }
 
     fun saveHost(host: String) = store.edit().putString("last_host", host).apply()
+
+    fun saveInvertStickY(enabled: Boolean) = store.edit().putBoolean("invert_stick_y", enabled).apply()
 
     fun saveTuning(deadZonePercent: Int, sensitivityPercent: Int, hapticIntensityPercent: Int) {
         val zone = deadZonePercent.coerceIn(0, 30)
@@ -52,7 +56,17 @@ class ControllerPreferences(context: Context) {
     }
 
     fun readControlPlacement(id: String, defaultX: Float, defaultY: Float): ControlPlacement {
-        readProfile(activeProfileName())?.placements?.get(id)?.let { return it }
+        val profile = readProfile(activeProfileName())
+        if (profile != null) {
+            // Named profiles are isolated: an unset control uses the caller's
+            // layout default, never stale legacy global control_* keys.
+            return profile.placements[id] ?: ControlPlacement(
+                x = defaultX.coerceIn(.04f, .96f),
+                y = defaultY.coerceIn(.08f, .92f),
+                sizePercent = 100,
+                visible = true
+            )
+        }
         val prefix = "control_${id.lowercase()}"
         return ControlPlacement(
             x = store.getFloat("${prefix}_x", defaultX).coerceIn(.04f, .96f),

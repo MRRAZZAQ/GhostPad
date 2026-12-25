@@ -8,7 +8,6 @@ import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketException
 import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicBoolean
 
 interface PhoneSessionListener {
     fun onStatus(message: String)
@@ -26,79 +25,132 @@ class PhoneSessionClient(
     private data class Received(val bytes: ByteArray, val address: InetAddress, val port: Int)
     private data class DiscoveredOffer(val offer: OfferData, val address: InetAddress)
 
-    private val active = AtomicBoolean(false)
+    private val lifecycleGate = Any()
     private val random = SecureRandom()
     @Volatile private var socket: DatagramSocket? = null
     @Volatile private var thread: Thread? = null
+    @Volatile private var active = false
+    private var generation = 0L
 
     fun connect(host: String?, pin: String) {
         require(pin.length == 6 && pin.all { it in '0'..'9' }) { "PIN must be six digits" }
         require(host.isNullOrBlank() || host.length <= 253) { "PC address is too long" }
         require(host.isNullOrBlank() || isPrivateIpv4(host.trim())) { "Enter the PC's private local IPv4 address" }
-        if (!active.compareAndSet(false, true)) return
 
-        thread = Thread({ connectLoop(host?.trim()?.takeIf(String::isNotEmpty), pin) }, "Ghostpad-UDP").apply {
-            isDaemon = true
-            start()
+        synchronized(lifecycleGate) {
+            if (active) return
+            active = true
+            val myGeneration = ++generation
+            thread = Thread({
+                connectLoop(host?.trim()?.takeIf(String::isNotEmpty), pin, myGeneration)
+            }, "Ghostpad-UDP-$myGeneration").apply {
+                isDaemon = true
+                start()
+            }
         }
     }
 
-    private fun connectLoop(host: String?, pin: String) {
+    private fun isCurrent(gen: Long): Boolean = synchronized(lifecycleGate) { active && generation == gen }
+
+    private fun notifyStatus(gen: Long, message: String) {
+        if (isCurrent(gen)) listener.onStatus(message)
+    }
+
+    private fun notifyConnected(gen: Long, pcName: String) {
+        if (isCurrent(gen)) listener.onConnected(pcName)
+    }
+
+    private fun notifyDisconnected(gen: Long, reason: String) {
+        if (isCurrent(gen)) listener.onDisconnected(reason)
+    }
+
+    private fun notifyRumble(gen: Long, command: RumbleCommand) {
+        if (isCurrent(gen)) listener.onRumble(command)
+    }
+
+    private fun notifyServerStatus(gen: Long, status: StatusInfo) {
+        if (isCurrent(gen)) listener.onServerStatus(status)
+    }
+
+    private fun connectLoop(host: String?, pin: String, gen: Long) {
         var connectedOnce = false
         var reconnectAttempt = 0
         var preferredHost = host
-        while (active.get()) {
-            var local: DatagramSocket? = null
-            try {
-                local = DatagramSocket().apply { broadcast = true; soTimeout = 1200 }
-                socket = local
-                listener.onStatus(if (connectedOnce) "Looking for your PC to reconnect…" else "Searching for PC…")
-                val discovered = discover(local, preferredHost) ?: throw IllegalStateException("No PC answered discovery")
-                preferredHost = discovered.address.hostAddress
-                val offer = discovered.offer
-                if (offer.version != ProtocolConstants.VERSION.toInt()) {
-                    throw IllegalStateException("PC protocol version is not supported")
-                }
-                if (offer.port !in 1..65535) throw IllegalStateException("PC returned an invalid UDP port")
-
-                listener.onStatus("Pairing with ${offer.pcName}…")
-                val pair = pair(local, discovered.address, offer, pin)
-                listener.onConnected(offer.pcName)
-                connectedOnce = true
-                reconnectAttempt = 0
-                runSession(local, discovered.address, offer.port, pair.first, pair.second)
-                if (active.get()) throw IllegalStateException("PC stopped responding")
-            } catch (e: Exception) {
-                if (!active.get()) break
-                listener.onDisconnected(friendlyReason(e))
-                if (!connectedOnce || isPermanentPairingError(e)) break
-
-                reconnectAttempt++
-                val delaySeconds = minOf(10, 2 shl minOf(reconnectAttempt - 1, 3))
-                listener.onStatus("Connection lost. Reconnecting in ${delaySeconds}s…")
+        var local: DatagramSocket? = null
+        try {
+            while (isCurrent(gen)) {
                 try {
-                    Thread.sleep(delaySeconds * 1000L)
-                } catch (_: InterruptedException) {
-                    break
+                    val opened = DatagramSocket().apply { broadcast = true; soTimeout = 1200 }
+                    val ownsSlot = synchronized(lifecycleGate) {
+                        if (active && generation == gen) {
+                            socket = opened
+                            true
+                        } else false
+                    }
+                    if (!ownsSlot) {
+                        opened.close()
+                        break
+                    }
+                    local = opened
+                    notifyStatus(gen, if (connectedOnce) "Looking for your PC to reconnect…" else "Searching for PC…")
+                    val discovered = discover(opened, preferredHost, gen)
+                        ?: throw IllegalStateException("No PC answered discovery")
+                    preferredHost = discovered.address.hostAddress
+                    val offer = discovered.offer
+                    if (offer.version != ProtocolConstants.VERSION.toInt()) {
+                        throw IllegalStateException("PC protocol version is not supported")
+                    }
+                    if (offer.port !in 1..65535) throw IllegalStateException("PC returned an invalid UDP port")
+
+                    notifyStatus(gen, "Pairing with ${offer.pcName}…")
+                    val pair = pair(opened, discovered.address, offer, pin, gen)
+                    notifyConnected(gen, offer.pcName)
+                    connectedOnce = true
+                    reconnectAttempt = 0
+                    runSession(opened, discovered.address, offer.port, pair.first, pair.second, gen)
+                    if (isCurrent(gen)) throw IllegalStateException("PC stopped responding")
+                } catch (e: Exception) {
+                    if (!isCurrent(gen)) break
+                    notifyDisconnected(gen, friendlyReason(e))
+                    if (!connectedOnce || isPermanentPairingError(e)) break
+
+                    reconnectAttempt++
+                    val delaySeconds = minOf(10, 2 shl minOf(reconnectAttempt - 1, 3))
+                    notifyStatus(gen, "Connection lost. Reconnecting in ${delaySeconds}s…")
+                    try {
+                        Thread.sleep(delaySeconds * 1000L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                } finally {
+                    synchronized(lifecycleGate) {
+                        if (generation == gen && socket === local) socket = null
+                    }
+                    local?.close()
+                    local = null
                 }
-            } finally {
-                if (socket === local) socket = null
-                local?.close()
+            }
+        } finally {
+            // Only clear global state if this thread still owns the current generation.
+            synchronized(lifecycleGate) {
+                if (generation == gen) {
+                    active = false
+                    socket = null
+                    thread = null
+                }
             }
         }
-        socket = null
-        active.set(false)
     }
 
-    private fun discover(local: DatagramSocket, host: String?): DiscoveredOffer? {
+    private fun discover(local: DatagramSocket, host: String?, gen: Long): DiscoveredOffer? {
         if (host != null) {
-            val direct = discoverFrom(local, discoveryDestinations(host), rounds = 2)
+            val direct = discoverFrom(local, discoveryDestinations(host), rounds = 2, gen)
             if (direct != null) return direct
         }
-        return discoverFrom(local, discoveryDestinations(null), rounds = 3)
+        return discoverFrom(local, discoveryDestinations(null), rounds = 3, gen)
     }
 
-    private fun discoverFrom(local: DatagramSocket, destinations: List<InetAddress>, rounds: Int): DiscoveredOffer? {
+    private fun discoverFrom(local: DatagramSocket, destinations: List<InetAddress>, rounds: Int, gen: Long): DiscoveredOffer? {
         val request = PacketCodec.encodeDiscover("Ghostpad Android", ProtocolConstants.VERSION.toInt())
         repeat(rounds) {
             destinations.forEach { destination ->
@@ -109,7 +161,7 @@ class PhoneSessionClient(
                 }
             }
             val deadline = System.nanoTime() + 850_000_000L
-            while (active.get() && System.nanoTime() < deadline) {
+            while (isCurrent(gen) && System.nanoTime() < deadline) {
                 try {
                     val remaining = ((deadline - System.nanoTime()) / 1_000_000L).toInt().coerceAtLeast(1)
                     val datagram = receive(local, minOf(850, remaining))
@@ -131,7 +183,7 @@ class PhoneSessionClient(
 
         val destinations = linkedMapOf<String, InetAddress>()
         val limitedBroadcast = InetAddress.getByName("255.255.255.255")
-        destinations[limitedBroadcast.hostAddress] = limitedBroadcast
+        limitedBroadcast.hostAddress?.let { destinations[it] = limitedBroadcast }
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
             while (interfaces != null && interfaces.hasMoreElements()) {
@@ -142,7 +194,7 @@ class PhoneSessionClient(
                     val broadcast = address.broadcast
                     if (localAddress !is Inet4Address || broadcast !is Inet4Address ||
                         localAddress.isLoopbackAddress || localAddress.isLinkLocalAddress) continue
-                    destinations[broadcast.hostAddress] = broadcast
+                    broadcast.hostAddress?.let { destinations[it] = broadcast }
                 }
             }
         } catch (_: Exception) {
@@ -158,7 +210,13 @@ class PhoneSessionClient(
             "PC does not support this protocol version"
         )
 
-    private fun pair(local: DatagramSocket, address: InetAddress, offer: OfferData, pin: String): Pair<Long, ByteArray> {
+    private fun pair(
+        local: DatagramSocket,
+        address: InetAddress,
+        offer: OfferData,
+        pin: String,
+        gen: Long
+    ): Pair<Long, ByteArray> {
         val provisioningKey = KeyDerivation.provisioningKey(offer.serverNonce, KeyDerivation.pinAscii(pin))
         val phoneNonce = ByteArray(8).also(random::nextBytes)
         send(local, PacketCodec.encodePairRequest(offer.serverNonce, provisioningKey, phoneNonce, pin), address, offer.port)
@@ -166,7 +224,7 @@ class PhoneSessionClient(
         // response itself. Keep waiting while the PC finishes that startup.
         local.soTimeout = 10_000
         val deadline = System.nanoTime() + 10_000_000_000L
-        while (active.get() && System.nanoTime() < deadline) {
+        while (isCurrent(gen) && System.nanoTime() < deadline) {
             val response = receive(local, 10_000)
             if (!response.address.address.contentEquals(address.address) || response.port != offer.port) continue
             when (Header.parse(response.bytes).type) {
@@ -190,16 +248,24 @@ class PhoneSessionClient(
         throw IllegalStateException("PC did not answer the pairing request")
     }
 
-    private fun runSession(local: DatagramSocket, address: InetAddress, port: Int, sessionId: Long, key: ByteArray) {
+    private fun runSession(
+        local: DatagramSocket,
+        address: InetAddress,
+        port: Int,
+        sessionId: Long,
+        key: ByteArray,
+        gen: Long
+    ) {
         local.soTimeout = 4
         var sequence = 0L
         var nextInput = 0L
         var nextPing = 0L
-        var lastPong = System.nanoTime()
+        var lastContact = System.nanoTime()
         val inbound = ReplayWindow()
-        while (active.get()) {
+        while (isCurrent(gen)) {
             val now = System.nanoTime()
-            if (now - lastPong > 2_000_000_000L) throw IllegalStateException("PC stopped responding")
+            // Any authenticated PC packet (STATUS/RUMBLE/PING/PONG) proves the session is alive.
+            if (now - lastContact > 3_000_000_000L) throw IllegalStateException("PC stopped responding")
             if (now >= nextInput) {
                 sequence = nextSequence(sequence)
                 send(local, PacketCodec.encodeInput(key, sessionId, sequence, input()), address, port)
@@ -218,20 +284,18 @@ class PhoneSessionClient(
                     val nonce = KeyDerivation.sessionNonce(key, sessionId, header.sequence, ProtocolConstants.DIRECTION_PC_TO_PHONE)
                     PacketCodec.open(datagram.bytes, key, nonce)
                     if (!inbound.accept(header.sequence)) continue
+                    lastContact = System.nanoTime()
                 }
                 when (header.type) {
                     MessageType.PING -> {
                         PacketCodec.decodeHeartbeat(datagram.bytes, key, MessageType.PING, ProtocolConstants.DIRECTION_PC_TO_PHONE)
                         sequence = nextSequence(sequence)
                         send(local, PacketCodec.encodeHeartbeat(key, sessionId, sequence, MessageType.PONG, ProtocolConstants.DIRECTION_PHONE_TO_PC), address, port)
-                        lastPong = System.nanoTime()
                     }
-                    MessageType.PONG -> {
+                    MessageType.PONG ->
                         PacketCodec.decodeHeartbeat(datagram.bytes, key, MessageType.PONG, ProtocolConstants.DIRECTION_PC_TO_PHONE)
-                        lastPong = System.nanoTime()
-                    }
-                    MessageType.STATUS -> listener.onServerStatus(PacketCodec.decodeStatus(datagram.bytes, key))
-                    MessageType.RUMBLE -> listener.onRumble(PacketCodec.decodeRumble(datagram.bytes, key))
+                    MessageType.STATUS -> notifyServerStatus(gen, PacketCodec.decodeStatus(datagram.bytes, key))
+                    MessageType.RUMBLE -> notifyRumble(gen, PacketCodec.decodeRumble(datagram.bytes, key))
                     MessageType.ERROR -> throw IllegalStateException(PacketCodec.decodeError(datagram.bytes).message)
                     else -> Unit
                 }
@@ -244,7 +308,7 @@ class PhoneSessionClient(
     }
 
     private fun send(socket: DatagramSocket, bytes: ByteArray, address: InetAddress, port: Int) {
-        if (!active.get()) return
+        if (socket.isClosed) return
         socket.send(DatagramPacket(bytes, bytes.size, address, port))
     }
 
@@ -290,8 +354,15 @@ class PhoneSessionClient(
     }
 
     override fun close() {
-        active.set(false)
-        try { socket?.close() } catch (_: SocketException) { }
-        thread?.interrupt()
+        synchronized(lifecycleGate) {
+            active = false
+            generation++
+            val currentSocket = socket
+            socket = null
+            val currentThread = thread
+            thread = null
+            try { currentSocket?.close() } catch (_: SocketException) { }
+            currentThread?.interrupt()
+        }
     }
 }

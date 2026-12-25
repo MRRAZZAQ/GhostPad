@@ -24,22 +24,29 @@ class ControllerSurface(
     private enum class Target { LEFT_STICK, RIGHT_STICK, DPAD, A, B, X, Y, LB, RB, BACK, START, LT, RT, LEFT_CLICK, RIGHT_CLICK }
     private data class Point(val x: Float, val y: Float)
 
+    private companion object {
+        // Shared by drawing, hit-testing and direction selection.
+        const val DPAD_DEAD_ZONE = .30f
+        const val DPAD_ARM_EXTENT = .82f
+        const val DPAD_ARM_HALF = .36f
+    }
+
     private val defaults = linkedMapOf(
-        Target.LEFT_STICK to Point(.17f, .69f),
-        Target.RIGHT_STICK to Point(.63f, .69f),
-        Target.DPAD to Point(.39f, .69f),
-        Target.A to Point(.87f, .57f),
-        Target.B to Point(.95f, .45f),
-        Target.X to Point(.79f, .45f),
-        Target.Y to Point(.87f, .33f),
-        Target.LB to Point(.17f, .16f),
-        Target.RB to Point(.83f, .16f),
-        Target.BACK to Point(.45f, .15f),
-        Target.START to Point(.55f, .15f),
-        Target.LT to Point(.34f, .16f),
-        Target.RT to Point(.66f, .16f),
-        Target.LEFT_CLICK to Point(.28f, .90f),
-        Target.RIGHT_CLICK to Point(.72f, .90f)
+        Target.LEFT_STICK to Point(.16f, .68f),
+        Target.RIGHT_STICK to Point(.64f, .72f),
+        Target.DPAD to Point(.34f, .62f),
+        Target.A to Point(.86f, .60f),
+        Target.B to Point(.93f, .46f),
+        Target.X to Point(.79f, .46f),
+        Target.Y to Point(.86f, .32f),
+        Target.LB to Point(.14f, .14f),
+        Target.RB to Point(.86f, .14f),
+        Target.BACK to Point(.44f, .12f),
+        Target.START to Point(.56f, .12f),
+        Target.LT to Point(.30f, .14f),
+        Target.RT to Point(.70f, .14f),
+        Target.LEFT_CLICK to Point(.26f, .90f),
+        Target.RIGHT_CLICK to Point(.74f, .90f)
     )
     private val centers = mutableMapOf<Target, Point>()
     private val sizes = mutableMapOf<Target, Int>()
@@ -85,6 +92,8 @@ class ControllerSurface(
     fun selectedSizePercent(): Int = sizes[selected] ?: 100
 
     fun isSelectedVisible(): Boolean = !hidden.contains(selected)
+
+    fun hiddenCount(): Int = hidden.size
 
     fun toggleSelectedVisibility() {
         if (hidden.contains(selected)) hidden.remove(selected) else hidden.add(selected)
@@ -235,13 +244,22 @@ class ControllerSurface(
 
     private fun hitTest(x: Float, y: Float): Target? = bounds.entries
         .asSequence()
-        .filter { it.value.contains(x, y) }
+        .filter { it.value.contains(x, y) && (it.key != Target.DPAD || isInsideDpadCross(x, y)) }
         .minByOrNull { distancePixels(x, y, centers.getValue(it.key)) }
         ?.key
 
+    private fun isInsideDpadCross(x: Float, y: Float): Boolean {
+        val p = centers[Target.DPAD] ?: return false
+        val radius = min(width, height).toFloat() * .20f * scale(Target.DPAD)
+        val dx = x - width * p.x
+        val dy = y - height * p.y
+        val armExtent = radius * DPAD_ARM_EXTENT
+        val armHalf = radius * DPAD_ARM_HALF
+        return (kotlin.math.abs(dx) <= armHalf && kotlin.math.abs(dy) <= armExtent) ||
+            (kotlin.math.abs(dy) <= armHalf && kotlin.math.abs(dx) <= armExtent)
+    }
+
     private fun applyPointer(target: Target, x: Float, y: Float) {
-        val nx = x / width.coerceAtLeast(1)
-        val ny = y / height.coerceAtLeast(1)
         val unit = min(width, height).toFloat()
         val scale = (sizes[target] ?: 100) / 100f
         when (target) {
@@ -262,13 +280,12 @@ class ControllerSurface(
                 val dx = x - width * p.x
                 val dy = y - height * p.y
                 val radius = unit * .20f * scale
-                val deadZone = radius * .28f
-                if (hypot(dx, dy) < deadZone) {
+                if (!isInsideDpadCross(x, y) || hypot(dx, dy) < radius * DPAD_DEAD_ZONE) {
                     input.setDpad(0)
                 } else if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                    input.setDpad(if (dx > 0f) 6 else 2) // right / left
+                    input.setDpad(if (dx > 0f) 3 else 7) // right / left (spec: 1=up,3=right,5=down,7=left)
                 } else {
-                    input.setDpad(if (dy > 0f) 4 else 8) // down / up
+                    input.setDpad(if (dy > 0f) 5 else 1) // down / up
                 }
             }
             Target.LT, Target.RT -> {
@@ -284,6 +301,8 @@ class ControllerSurface(
 
     private fun release(id: Int) {
         val target = pointers.remove(id) ?: return
+        // Another finger may still be holding the same control; only clear when the last one lifts.
+        if (pointers.values.contains(target)) return
         when (target) {
             Target.LEFT_STICK -> { leftPoint = Point(0f, 0f); input.setStick(true, 0f, 0f) }
             Target.RIGHT_STICK -> { rightPoint = Point(0f, 0f); input.setStick(false, 0f, 0f) }
@@ -314,13 +333,18 @@ class ControllerSurface(
         else -> null
     }
 
-    private fun shouldDraw(target: Target): Boolean = editing || !hidden.contains(target)
     private fun beginDraw(target: Target): Boolean {
-        if (!shouldDraw(target)) return false
-        paint.alpha = if (editing && hidden.contains(target)) 70 else 255
+        val isHidden = hidden.contains(target)
+        if (isHidden && !editing) return false
+        paint.alpha = if (isHidden) 70 else 255
         return true
     }
-    private fun endDraw() { paint.alpha = 255 }
+
+    private fun endDraw() {
+        paint.alpha = 255
+        paint.typeface = android.graphics.Typeface.DEFAULT
+        paint.textAlign = Paint.Align.LEFT
+    }
 
     private fun drawStick(canvas: Canvas, target: Target, thumb: Point, unit: Float) {
         if (!beginDraw(target)) return
@@ -343,7 +367,8 @@ class ControllerSurface(
         paint.shader = LinearGradient(knobX, knobY - knobRadius, knobX, knobY + knobRadius,
             intArrayOf(0xFFD3E1EE.toInt(), 0xFF9BAFC2.toInt(), 0xFF52677C.toInt()), null, Shader.TileMode.CLAMP)
         canvas.drawCircle(knobX, knobY, knobRadius, paint); paint.shader = null
-        bounds[target] = RectF(cx - radius * 1.1f, cy - radius * 1.1f, cx + radius * 1.1f, cy + radius * 1.1f)
+        bounds[target] = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+        if (hidden.contains(target)) drawHiddenBadge(canvas, cx, cy, radius)
         endDraw()
     }
 
@@ -358,8 +383,8 @@ class ControllerSurface(
         paint.shader = LinearGradient(cx, cy - radius, cx, cy + radius,
             intArrayOf(0xFF344A61.toInt(), 0xFF1D2D3F.toInt(), 0xFF101A27.toInt()), null, Shader.TileMode.CLAMP)
         canvas.drawCircle(cx, cy, radius, paint); paint.shader = null
-        val arm = radius * .78f
-        val thick = radius * .28f
+        val arm = radius * DPAD_ARM_EXTENT
+        val thick = radius * .30f
         paint.color = 0x9902060B.toInt()
         canvas.drawRoundRect(cx - thick, cy - arm + dp(4), cx + thick, cy + arm + dp(4), thick / 2, thick / 2, paint)
         canvas.drawRoundRect(cx - arm, cy - thick + dp(4), cx + arm, cy + thick + dp(4), thick / 2, thick / 2, paint)
@@ -369,10 +394,21 @@ class ControllerSurface(
         canvas.drawRoundRect(cx - arm, cy - thick, cx + arm, cy + thick, thick / 2, thick / 2, paint)
         paint.shader = null
         // center pit to reduce accidental presses
-        paint.color = 0xFF0A1018.toInt(); canvas.drawCircle(cx, cy, radius * .22f, paint)
+        paint.color = 0xFF0A1018.toInt(); canvas.drawCircle(cx, cy, radius * .24f, paint)
         paint.color = 0x66FFFFFF.toInt(); paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1).toFloat()
         canvas.drawCircle(cx, cy, radius - dp(1), paint); paint.style = Paint.Style.FILL
+        // Small chevrons make all four directions obvious at a glance.
+        paint.color = 0xCCF2F7FF.toInt(); paint.textAlign = Paint.Align.CENTER
+        paint.textSize = radius * .24f
+        paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+        val armCenter = (arm + thick) / 2f
+        canvas.drawText("▲", cx, cy - armCenter + paint.textSize * .34f, paint)
+        canvas.drawText("▼", cx, cy + armCenter + paint.textSize * .34f, paint)
+        canvas.drawText("◀", cx - armCenter, cy + paint.textSize * .34f, paint)
+        canvas.drawText("▶", cx + armCenter, cy + paint.textSize * .34f, paint)
+        paint.typeface = android.graphics.Typeface.DEFAULT
         bounds[Target.DPAD] = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+        if (hidden.contains(Target.DPAD)) drawHiddenBadge(canvas, cx, cy, radius)
         endDraw()
     }
 
@@ -384,7 +420,9 @@ class ControllerSurface(
         val pressed = !editing && pointers.values.contains(target)
         val cy = height * p.y + if (pressed) dp(2).toFloat() else 0f
         val depth = if (pressed) dp(2).toFloat() else dp(6).toFloat()
-        bounds[target] = RectF(cx - radius * 1.42f, height * p.y - radius * 1.42f, cx + radius * 1.42f, height * p.y + radius * 1.42f)
+        // Tight hit area to reduce accidental presses; visual remains the same.
+        val hit = radius * 1.08f
+        bounds[target] = RectF(cx - hit, height * p.y - hit, cx + hit, height * p.y + hit)
         paint.color = 0xB9000308.toInt(); canvas.drawCircle(cx, cy + depth, radius * 1.06f, paint)
         paint.color = 0xFF080E17.toInt(); canvas.drawCircle(cx, cy + depth * .62f, radius * 1.03f, paint)
         paint.shader = LinearGradient(cx, cy - radius, cx, cy + radius,
@@ -402,6 +440,7 @@ class ControllerSurface(
         paint.setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), 0x99000000.toInt())
         canvas.drawText(text, cx, cy + paint.textSize * .34f, paint)
         paint.clearShadowLayer()
+        if (hidden.contains(target)) drawHiddenBadge(canvas, cx, cy, radius)
         endDraw()
     }
 
@@ -425,7 +464,7 @@ class ControllerSurface(
         val bottom = height * p.y + halfHeight
         val left = width * p.x - halfWidth
         val right = width * p.x + halfWidth
-        bounds[target] = RectF(left - unit * .025f, top - unit * .025f, right + unit * .025f, bottom + unit * .025f)
+        bounds[target] = RectF(left - unit * .015f, top - unit * .015f, right + unit * .015f, bottom + unit * .015f)
         paint.color = 0xFF263140.toInt(); canvas.drawRoundRect(left, top, right, bottom, unit * .025f, unit * .025f, paint)
         val value = if (target == Target.LT) leftTrigger else rightTrigger
         if (value > 0f) {
@@ -434,6 +473,7 @@ class ControllerSurface(
         }
         paint.color = 0xFFE9EDF4.toInt(); paint.textAlign = Paint.Align.CENTER; paint.textSize = unit * .022f
         canvas.drawText(text, width * p.x, bottom + unit * .032f, paint)
+        if (hidden.contains(target)) drawHiddenBadge(canvas, width * p.x, height * p.y, halfHeight)
         endDraw()
     }
 
@@ -448,7 +488,11 @@ class ControllerSurface(
         }
         paint.pathEffect = null
         paint.style = Paint.Style.FILL
-        drawLabel(canvas, "Drag controls to move them. Use the size bar above for each one.", .5f, .96f, 11f)
+        if (hidden.contains(selected)) {
+            drawLabel(canvas, "HIDDEN in play (dimmed here). Tap Show to restore it.", .5f, .96f, 11f)
+        } else {
+            drawLabel(canvas, "Drag to move. Hidden controls vanish from play when you press Done.", .5f, .96f, 11f)
+        }
     }
 
     private fun notifySelection() {
@@ -475,9 +519,30 @@ class ControllerSurface(
         else -> target.name
     }
 
+    private fun drawHiddenBadge(canvas: Canvas, cx: Float, cy: Float, sizeRef: Float) {
+        // Render the badge at full opacity even though the hidden control is dimmed.
+        val previousAlpha = paint.alpha
+        paint.alpha = 255
+        paint.style = Paint.Style.FILL
+        paint.color = 0xE6141B24.toInt()
+        val textSize = (sizeRef * .28f).coerceAtLeast(10f * resources.displayMetrics.density)
+        paint.textSize = textSize
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+        val padX = dp(6).toFloat()
+        val padY = dp(3).toFloat()
+        val textWidth = paint.measureText("HIDDEN")
+        val rect = RectF(cx - textWidth / 2 - padX, cy - textSize - padY, cx + textWidth / 2 + padX, cy + padY)
+        canvas.drawRoundRect(rect, dp(6).toFloat(), dp(6).toFloat(), paint)
+        paint.color = 0xFFFFD6DC.toInt()
+        canvas.drawText("HIDDEN", cx, cy - dp(1).toFloat(), paint)
+        paint.alpha = previousAlpha
+    }
+
     private fun drawLabel(canvas: Canvas, text: String, x: Float, y: Float, size: Float) {
         paint.style = Paint.Style.FILL
         paint.color = 0xFF738196.toInt(); paint.textAlign = Paint.Align.CENTER; paint.textSize = size * resources.displayMetrics.density
+        paint.typeface = android.graphics.Typeface.DEFAULT
         canvas.drawText(text, width * x, height * y, paint)
     }
 
