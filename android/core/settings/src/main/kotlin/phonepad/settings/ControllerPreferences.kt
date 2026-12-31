@@ -40,6 +40,12 @@ class ControllerPreferences(context: Context) {
 
     fun saveInvertStickY(enabled: Boolean) = store.edit().putBoolean("invert_stick_y", enabled).apply()
 
+    fun backgroundUri(): String = store.getString("background_uri", "") ?: ""
+
+    fun saveBackgroundUri(uri: String) = store.edit().putString("background_uri", uri).apply()
+
+    fun clearBackgroundUri() = store.edit().remove("background_uri").apply()
+
     fun saveTuning(deadZonePercent: Int, sensitivityPercent: Int, hapticIntensityPercent: Int) {
         val zone = deadZonePercent.coerceIn(0, 30)
         val response = sensitivityPercent.coerceIn(50, 200)

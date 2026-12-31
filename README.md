@@ -2,13 +2,14 @@
 
 **Ghostpad** turns an Android phone into a **second, independent Xbox/XInput-compatible wireless game controller** on Windows 11, alongside an existing physical Cosmic Byte XInput pad — ideal for local/split-screen multiplayer and single-player games. Everything runs over the local network (same Wi-Fi LAN or the phone's mobile hotspot): no cloud, account, internet, paid service, or subscription.
 
-**Version:** 0.6.2 · **Status:** Complete and verified on-device (see [docs/18-final-verification-report.md](docs/18-final-verification-report.md)).
+**Version:** 0.6.3 · **Status:** Complete and verified on-device (see [docs/18-final-verification-report.md](docs/18-final-verification-report.md)).
 
 ## Features
 
 - **Full Xbox/XInput controls:** dual analog sticks, D-pad, A/B/X/Y, LB/RB, LT/RT, Back, Start, L3/R3, plus game rumble forwarded to the phone's vibrator.
 - **Safe disconnect:** one `Connect` / `Disconnect` button in the top bar — disconnecting requires confirmation so an accidental tap never ends your session. A `Disconnect from PC` shortcut is also in **Settings**.
-- **Customizable layout:** **Arrange** mode lets you drag, resize, and **Hide/Show** individual controls; hidden controls vanish during play and can be restored anytime. Layouts and visibility are saved per profile and survive restarts. `Reset` restores defaults.
+- **Customizable layout:** **Arrange** mode lets you drag, resize, and **Hide/Show** individual controls; Hide dims the selected control to 20% opacity and Show restores full opacity. Layouts and visibility are saved per profile and survive restarts. `Reset` restores defaults.
+- **Custom background image:** choose any image from your phone in **Settings**; it is saved and restored on the next app launch. Reset restores the built-in neon background.
 - **Practical D-pad:** large touch area, center dead zone, and 4-way cardinal input (up/down/left/right) to prevent accidental or diagonal presses.
 - **Polished fullscreen landscape UI:** clean dark gradient styling with live connection status, branded header, and consistent dialogs/buttons.
 - **Profiles & tuning:** per-game profiles with saved placements, stick dead zone, sensitivity, and vibration intensity; optional global Y-axis inversion; runtime haptic capability detection and Soft/Medium/Strong vibration test.
@@ -19,10 +20,10 @@
 
 ### Android app (APK)
 
-The repository includes a GitHub Actions workflow, **Build Ghostpad APK** (`.github/workflows/android-apk.yml`), that builds `Ghostpad-debug.apk` on every Android change and on manual trigger:
+The repository includes a GitHub Actions workflow, **Build update test APK** (`.github/workflows/android-apk.yml`), that builds `update test.apk` on every Android change and on manual trigger:
 
-1. Open **Actions** → **Build Ghostpad APK** → latest successful run.
-2. Download **ghostpad-debug-apk** from **Artifacts**, unzip it, and install `Ghostpad-debug.apk` on your phone (allow installation from your file manager/browser when prompted).
+1. Open **Releases** → **update test** and download `update test.apk` directly on your phone.
+2. You can also open **Actions** → **Build update test APK** → latest successful run and download the **update test** artifact, then unzip it.
 3. You can also trigger a fresh build with **Run workflow**.
 
 See [docs/15-build-android-apk-on-github.md](docs/15-build-android-apk-on-github.md) for details.

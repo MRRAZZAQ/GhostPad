@@ -63,6 +63,7 @@ class ControllerSurface(
     private var editPointer = -1
     private var lastEditX = 0f
     private var lastEditY = 0f
+    var backgroundImageEnabled = false
 
     var onSelectionChanged: ((String, Int) -> Unit)? = null
 
@@ -142,21 +143,23 @@ class ControllerSurface(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        paint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
-            intArrayOf(0xFF080D16.toInt(), 0xFF101A28.toInt(), 0xFF080D16.toInt()), null, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        if (!backgroundImageEnabled) {
+            paint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(0xFF070812.toInt(), 0xFF120B22.toInt(), 0xFF05070D.toInt()), null, Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        }
         paint.shader = null
         val unit = min(width, height).toFloat()
         bounds.clear()
         drawStick(canvas, Target.LEFT_STICK, leftPoint, unit)
         drawStick(canvas, Target.RIGHT_STICK, rightPoint, unit)
         drawDpad(canvas, unit)
-        drawButton(canvas, Target.A, "A", 0xFF65C86A.toInt(), .060f, unit)
-        drawButton(canvas, Target.B, "B", 0xFFE66B6B.toInt(), .060f, unit)
-        drawButton(canvas, Target.X, "X", 0xFF63A8E8.toInt(), .060f, unit)
-        drawButton(canvas, Target.Y, "Y", 0xFFE7C65B.toInt(), .060f, unit)
-        drawButton(canvas, Target.LB, "LB", 0xFF4D596B.toInt(), .076f, unit)
-        drawButton(canvas, Target.RB, "RB", 0xFF4D596B.toInt(), .076f, unit)
+        drawButton(canvas, Target.A, "A", 0xFFB84FFF.toInt(), .060f, unit)
+        drawButton(canvas, Target.B, "B", 0xFFFF7A3D.toInt(), .060f, unit)
+        drawButton(canvas, Target.X, "X", 0xFF35D8FF.toInt(), .060f, unit)
+        drawButton(canvas, Target.Y, "Y", 0xFFB8FF3D.toInt(), .060f, unit)
+        drawButton(canvas, Target.LB, "LB", 0xFF6653A8.toInt(), .076f, unit)
+        drawButton(canvas, Target.RB, "RB", 0xFF6653A8.toInt(), .076f, unit)
         drawButton(canvas, Target.BACK, "BACK", 0xFF596577.toInt(), .061f, unit)
         drawButton(canvas, Target.START, "START", 0xFF596577.toInt(), .061f, unit)
         drawTrigger(canvas, Target.LT, "LT", unit)
@@ -335,8 +338,7 @@ class ControllerSurface(
 
     private fun beginDraw(target: Target): Boolean {
         val isHidden = hidden.contains(target)
-        if (isHidden && !editing) return false
-        paint.alpha = if (isHidden) 70 else 255
+        paint.alpha = if (isHidden) 51 else 255
         return true
     }
 
@@ -489,9 +491,9 @@ class ControllerSurface(
         paint.pathEffect = null
         paint.style = Paint.Style.FILL
         if (hidden.contains(selected)) {
-            drawLabel(canvas, "HIDDEN in play (dimmed here). Tap Show to restore it.", .5f, .96f, 11f)
+            drawLabel(canvas, "DIMMED to 20% opacity. Tap Show to restore it.", .5f, .96f, 11f)
         } else {
-            drawLabel(canvas, "Drag to move. Hidden controls vanish from play when you press Done.", .5f, .96f, 11f)
+            drawLabel(canvas, "Drag to move. Hide dims the selected control to 20% opacity.", .5f, .96f, 11f)
         }
     }
 
@@ -531,11 +533,11 @@ class ControllerSurface(
         paint.typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
         val padX = dp(6).toFloat()
         val padY = dp(3).toFloat()
-        val textWidth = paint.measureText("HIDDEN")
+        val textWidth = paint.measureText("DIM")
         val rect = RectF(cx - textWidth / 2 - padX, cy - textSize - padY, cx + textWidth / 2 + padX, cy + padY)
         canvas.drawRoundRect(rect, dp(6).toFloat(), dp(6).toFloat(), paint)
         paint.color = 0xFFFFD6DC.toInt()
-        canvas.drawText("HIDDEN", cx, cy - dp(1).toFloat(), paint)
+        canvas.drawText("DIM", cx, cy - dp(1).toFloat(), paint)
         paint.alpha = previousAlpha
     }
 

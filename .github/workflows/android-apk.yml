@@ -1,4 +1,4 @@
-name: Build Ghostpad APK
+name: Build update test APK
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ on:
       - ".github/workflows/android-apk.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -50,13 +50,28 @@ jobs:
           done
           exit 1
 
-      - name: Give APK its Ghostpad filename
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Ghostpad-debug.apk
+      - name: Give APK its update test filename
+        run: cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/update test.apk"
 
       - name: Save APK for download
         uses: actions/upload-artifact@v7
         with:
-          name: ghostpad-debug-apk
-          path: android/app/build/outputs/apk/debug/Ghostpad-debug.apk
+          name: update test
+          path: android/app/build/outputs/apk/debug/update test.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish direct APK to update test release
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="update-test-v0.6.3"
+          asset="app/build/outputs/apk/debug/update test.apk"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$asset" --clobber
+          else
+            gh release create "$tag" "$asset" \
+              --title "update test" \
+              --notes "Ghostpad update test v0.6.3 (versionCode 11). Download update test.apk directly on your phone."
+          fi
