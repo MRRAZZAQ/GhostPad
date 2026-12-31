@@ -24,6 +24,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.Spinner
@@ -46,7 +47,9 @@ class MainActivity : Activity() {
     private lateinit var selectedSize: SeekBar
     private lateinit var arrangeButton: Button
     private lateinit var connectButton: Button
+    private lateinit var gearButton: Button
     private lateinit var hideButton: Button
+    private lateinit var toolbar: LinearLayout
     private lateinit var input: GamepadInputState
     private lateinit var haptics: PhoneHaptics
     private lateinit var preferences: ControllerPreferences
@@ -61,11 +64,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-            or View.SYSTEM_UI_FLAG_FULLSCREEN
-            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+        showSystemBars()
         input = GamepadInputState()
         haptics = PhoneHaptics(this)
         preferences = ControllerPreferences(this)
@@ -79,13 +78,14 @@ class MainActivity : Activity() {
     }
 
     private fun buildLayout(): View {
+        val frame = FrameLayout(this)
         appRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0xFF070812.toInt(), 0xFF120B22.toInt(), 0xFF05070D.toInt()))
             setPadding(dp(10), dp(8), dp(10), dp(6))
         }
-        val toolbar = LinearLayout(this).apply {
+        toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(8), dp(12), dp(8))
@@ -111,7 +111,7 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
         brand.addView(TextView(this).apply {
-            text = "Wireless Controller  •  v0.6.2"
+            text = "Wireless Controller  •  v0.6.4"
             setTextColor(0xFF7F95AA.toInt())
             textSize = 9f
             letterSpacing = .06f
@@ -148,7 +148,27 @@ class MainActivity : Activity() {
             }
         }
         styleConnectButton()
-        return appRoot
+        gearButton = Button(this).apply {
+            text = "⚙"
+            textSize = 18f
+            isAllCaps = false
+            setPadding(0, 0, 0, 0)
+            setTextColor(0xFFF1DEFF.toInt())
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            background = surfaceDrawable(0xEE141326.toInt(), 19, 0xFF7657FF.toInt())
+            elevation = dp(6).toFloat()
+            contentDescription = "Ghostpad settings"
+            setOnClickListener { showSettingsDialog() }
+        }
+        frame.addView(appRoot, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT))
+        frame.addView(gearButton, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(8)
+            marginEnd = dp(8)
+        })
+        gearButton.visibility = View.GONE
+        return frame
     }
 
     private fun buildEditorBar(): LinearLayout {
@@ -225,7 +245,7 @@ class MainActivity : Activity() {
             refreshHideButton()
         } else {
             val hiddenCount = controls.hiddenCount()
-            val hiddenNote = if (hiddenCount > 0) " • $hiddenCount dimmed" else ""
+            val hiddenNote = if (hiddenCount > 0) " • $hiddenCount hidden" else ""
             showStatus((if (connected) "Connected controller ready" else "Controller ready") + hiddenNote)
         }
     }
@@ -611,7 +631,7 @@ class MainActivity : Activity() {
     }
 
     private fun styleConnectButton() {
-        if (!::connectButton.isInitialized) return
+        if (!::connectButton.isInitialized || !::toolbar.isInitialized || !::gearButton.isInitialized) return
         // Disconnect is only available in Settings to prevent accidental taps during play.
         connectButton.visibility = if (connected) View.GONE else View.VISIBLE
         connectButton.text = "Connect"
@@ -622,6 +642,9 @@ class MainActivity : Activity() {
             setStroke(dp(1), 0xFFBDFBFF.toInt())
         }
         connectButton.background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), shape, null)
+        toolbar.visibility = if (connected) View.GONE else View.VISIBLE
+        gearButton.visibility = if (connected) View.VISIBLE else View.GONE
+        if (connected) hideSystemBars() else showSystemBars()
     }
 
     private fun confirmDisconnect() {
@@ -653,6 +676,7 @@ class MainActivity : Activity() {
                     message.startsWith("Disconnected", ignoreCase = true) || message.startsWith("Offline", ignoreCase = true) -> "● "
                     else -> "◌ "
                 }
+
                 status.text = dot + message
                 status.tag = message
                 status.contentDescription = "Connection status: $message. Tap to read the full message."
@@ -663,6 +687,18 @@ class MainActivity : Activity() {
                 })
             }
         }
+    }
+
+    private fun hideSystemBars() {
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+    }
+
+    private fun showSystemBars() {
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
     }
 
     private fun showFullStatus() {

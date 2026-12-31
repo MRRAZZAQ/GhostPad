@@ -2,7 +2,7 @@
 
 **Ghostpad** turns an Android phone into a **second, independent Xbox/XInput-compatible wireless game controller** on Windows 11, alongside an existing physical Cosmic Byte XInput pad — ideal for local/split-screen multiplayer and single-player games. Everything runs over the local network (same Wi-Fi LAN or the phone's mobile hotspot): no cloud, account, internet, paid service, or subscription.
 
-**Version:** 0.6.3 · **Status:** Complete and verified on-device (see [docs/18-final-verification-report.md](docs/18-final-verification-report.md)).
+**Version:** 0.6.4 · **Status:** Complete and verified on-device (see [docs/18-final-verification-report.md](docs/18-final-verification-report.md)).
 
 ## Features
 

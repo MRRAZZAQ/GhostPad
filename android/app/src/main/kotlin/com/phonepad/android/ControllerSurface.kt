@@ -338,6 +338,7 @@ class ControllerSurface(
 
     private fun beginDraw(target: Target): Boolean {
         val isHidden = hidden.contains(target)
+        if (isHidden && !editing) return false
         paint.alpha = if (isHidden) 51 else 255
         return true
     }

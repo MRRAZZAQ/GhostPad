@@ -66,12 +66,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="update-test-v0.6.3"
+          tag="update-test-v0.6.4"
           asset="app/build/outputs/apk/debug/update test.apk"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$asset" --clobber
           else
             gh release create "$tag" "$asset" \
               --title "update test" \
-              --notes "Ghostpad update test v0.6.3 (versionCode 11). Download update test.apk directly on your phone."
+              --notes "Ghostpad update test v0.6.4 (versionCode 12). Download update test.apk directly on your phone."
           fi
