@@ -46,6 +46,16 @@ class ControllerPreferences(context: Context) {
 
     fun clearBackgroundUri() = store.edit().remove("background_uri").apply()
 
+    /** "gradient" (default), "photo" (picked image), or "live" (phone's live wallpaper). */
+    fun backgroundMode(): String = store.getString("background_mode", "gradient") ?: "gradient"
+
+    fun saveBackgroundMode(mode: String) = store.edit().putString("background_mode", mode).apply()
+
+    /** How visible the photo or live wallpaper is behind the controls (0–100%). */
+    fun backgroundVisibility(): Int = store.getInt("background_visibility", 55).coerceIn(0, 100)
+
+    fun saveBackgroundVisibility(percent: Int) = store.edit().putInt("background_visibility", percent.coerceIn(0, 100)).apply()
+
     fun saveTuning(deadZonePercent: Int, sensitivityPercent: Int, hapticIntensityPercent: Int) {
         val zone = deadZonePercent.coerceIn(0, 30)
         val response = sensitivityPercent.coerceIn(50, 200)

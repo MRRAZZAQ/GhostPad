@@ -7,11 +7,11 @@
 ## Features
 
 - **Full Xbox/XInput controls:** dual analog sticks, D-pad, A/B/X/Y, LB/RB, LT/RT, Back, Start, L3/R3, plus game rumble forwarded to the phone's vibrator.
-- **Safe disconnect:** one `Connect` / `Disconnect` button in the top bar — disconnecting requires confirmation so an accidental tap never ends your session. A `Disconnect from PC` shortcut is also in **Settings**.
-- **Customizable layout:** **Arrange** mode lets you drag, resize, and **Hide/Show** individual controls; Hide dims the selected control to 20% opacity and Show restores full opacity. Layouts and visibility are saved per profile and survive restarts. `Reset` restores defaults.
-- **Custom background image:** choose any image from your phone in **Settings**; it is saved and restored on the next app launch. Reset restores the built-in neon background.
+- **Safe disconnect:** `Connect` appears only when offline; while connected, use **Settings → Disconnect from PC** with confirmation so an accidental tap never ends your session.
+- **Customizable layout:** **Arrange** mode lets you drag, resize, and **Hide/Show** individual controls; hidden controls are completely invisible and untouchable, and the **Hidden (N)** menu restores them one by one or all at once. Layouts and visibility are saved per profile and survive restarts. `Reset` restores defaults.
+- **Custom background & live wallpaper:** choose any image from your phone in **Settings**, or turn on **Live screen wallpaper** to show your phone's animated wallpaper behind the controls. A **Background visibility** slider keeps the backdrop readable; Reset restores the built-in neon background.
 - **Practical D-pad:** large touch area, center dead zone, and 4-way cardinal input (up/down/left/right) to prevent accidental or diagonal presses.
-- **Polished fullscreen landscape UI:** clean dark gradient styling with live connection status, branded header, and consistent dialogs/buttons.
+- **Polished fullscreen landscape UI:** vibrant neon-on-dark glass styling with live connection status, branded header, and consistent dialogs/buttons.
 - **Profiles & tuning:** per-game profiles with saved placements, stick dead zone, sensitivity, and vibration intensity; optional global Y-axis inversion; runtime haptic capability detection and Soft/Medium/Strong vibration test.
 - **Easy connection:** automatic local discovery, six-digit PIN pairing with AES-256-GCM encryption, manual PC LAN address fallback, and automatic reconnection when the companion restarts.
 - **Physical pad untouched:** the phone appears as a virtual XInput controller in slot 0 while the physical Cosmic Byte pad stays fully functional in slot 1; no physical controller drivers or settings are modified.

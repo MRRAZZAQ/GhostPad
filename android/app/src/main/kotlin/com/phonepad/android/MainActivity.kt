@@ -2,11 +2,14 @@ package com.phonepad.android
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
@@ -49,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var connectButton: Button
     private lateinit var gearButton: Button
     private lateinit var hideButton: Button
+    private lateinit var hiddenButton: Button
     private lateinit var toolbar: LinearLayout
     private lateinit var input: GamepadInputState
     private lateinit var haptics: PhoneHaptics
@@ -81,16 +85,15 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this)
         appRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFF070812.toInt(), 0xFF120B22.toInt(), 0xFF05070D.toInt()))
+            background = defaultBackground()
             setPadding(dp(10), dp(8), dp(10), dp(6))
         }
         toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(8), dp(12), dp(8))
-            background = surfaceDrawable(0xEE141326.toInt(), 22, 0xFF7B4DFF.toInt())
-            elevation = dp(8).toFloat()
+            background = surfaceDrawable(0xDD140C2A.toInt(), 24, 0xFFA855F7.toInt())
+            elevation = dp(10).toFloat()
         }
         val icon = ImageView(this).apply {
             setImageResource(R.drawable.ghostpad_icon_art)
@@ -112,7 +115,7 @@ class MainActivity : Activity() {
         })
         brand.addView(TextView(this).apply {
             text = "Wireless Controller  •  v0.6.4"
-            setTextColor(0xFF7F95AA.toInt())
+            setTextColor(0xFFB9A8D9.toInt())
             textSize = 9f
             letterSpacing = .06f
         })
@@ -150,13 +153,18 @@ class MainActivity : Activity() {
         styleConnectButton()
         gearButton = Button(this).apply {
             text = "⚙"
-            textSize = 18f
+            textSize = 20f
             isAllCaps = false
             setPadding(0, 0, 0, 0)
-            setTextColor(0xFFF1DEFF.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            background = surfaceDrawable(0xEE141326.toInt(), 19, 0xFF7657FF.toInt())
-            elevation = dp(6).toFloat()
+            background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF),
+                GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0xFFA855F7.toInt(), 0xFFFF4FD8.toInt())).apply {
+                    cornerRadius = dp(19).toFloat()
+                    setStroke(dp(1), 0xFFE9D5FF.toInt())
+                }, null)
+            elevation = dp(8).toFloat()
             contentDescription = "Ghostpad settings"
             setOnClickListener { showSettingsDialog() }
         }
@@ -175,23 +183,24 @@ class MainActivity : Activity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(10), 0)
-            background = surfaceDrawable(0xFF18132C.toInt(), 16, 0xFF5C3FCB.toInt())
+            setPadding(dp(8), 0, dp(8), 0)
+            background = surfaceDrawable(0xE6181030.toInt(), 20, 0xFF8B5CF6.toInt())
             visibility = View.GONE
         }
         selectedControl = TextView(this).apply {
             text = "A"
             textSize = 12f
-            setTextColor(0xFFE9EDF4.toInt())
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            background = surfaceDrawable(0xFF302B4A.toInt(), 12, 0xFF7657FF.toInt())
+            setTextColor(0xFFF4F0FF.toInt())
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            background = surfaceDrawable(0xFF352356.toInt(), 14, 0xFFB15CFF.toInt())
             setPadding(dp(10), 0, dp(10), 0)
+            gravity = Gravity.CENTER
         }
         selectedSize = SeekBar(this).apply {
             max = 150
             progress = 50
-            progressTintList = ColorStateList.valueOf(0xFF72F1FF.toInt())
-            thumbTintList = ColorStateList.valueOf(0xFFF1DEFF.toInt())
+            progressTintList = ColorStateList.valueOf(0xFF2CE8F5.toInt())
+            thumbTintList = ColorStateList.valueOf(0xFFFF4FD8.toInt())
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) controls.setSelectedSizePercent(progress + 50)
@@ -206,7 +215,9 @@ class MainActivity : Activity() {
         bar.addView(toolbarButton("+", { controls.setSelectedSizePercent(controls.selectedSizePercent() + 5) }))
         hideButton = toolbarButton("Hide", { controls.toggleSelectedVisibility(); refreshHideButton() })
         bar.addView(hideButton)
-        bar.addView(toolbarButton("Reset", controls::resetLayout))
+        hiddenButton = toolbarButton("Hidden (0)", ::showHiddenControlsDialog)
+        bar.addView(hiddenButton)
+        bar.addView(toolbarButton("Reset", { controls.resetLayout(); refreshHideButton() }))
         bar.addView(toolbarButton("Done", ::toggleLayoutEditor))
         return bar
     }
@@ -216,20 +227,20 @@ class MainActivity : Activity() {
         textSize = 11f
         isAllCaps = false
         letterSpacing = .02f
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(if (primary) 0xFF06131B.toInt() else 0xFFE4EDF8.toInt())
-        minWidth = dp(58)
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        setTextColor(if (primary) 0xFF0A0618.toInt() else 0xFFF2ECFF.toInt())
+        minWidth = dp(56)
         minHeight = dp(40)
-        setPadding(dp(14), 0, dp(14), 0)
-        val colors = if (primary) intArrayOf(0xFF72F1FF.toInt(), 0xFFA84FFF.toInt()) else intArrayOf(0xFF302B4A.toInt(), 0xFF171425.toInt())
-        val shape = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors).apply {
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), if (primary) 0xFFBDFBFF.toInt() else 0xFF7657FF.toInt())
+        setPadding(dp(12), 0, dp(12), 0)
+        val colors = if (primary) intArrayOf(0xFF2CE8F5.toInt(), 0xFFB15CFF.toInt()) else intArrayOf(0xFF332457.toInt(), 0xFF1B1336.toInt())
+        val shape = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
+            cornerRadius = dp(15).toFloat()
+            setStroke(dp(1), if (primary) 0xFFCFFBFF.toInt() else 0xFF9158E8.toInt())
         }
         background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), shape, null)
-        elevation = dp(if (primary) 4 else 2).toFloat()
+        elevation = dp(if (primary) 6 else 3).toFloat()
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)).apply {
-            marginStart = dp(6)
+            marginStart = dp(5)
         }
         setOnClickListener { action() }
     }
@@ -241,7 +252,7 @@ class MainActivity : Activity() {
         editorBar.visibility = if (enabling) View.VISIBLE else View.GONE
         arrangeButton.text = if (enabling) "Done" else "Arrange"
         if (enabling) {
-            showStatus("Drag to move. Use size +/- and Hide/Show for the selected control.")
+            showStatus("Drag to move. Use size +/- and Hide/Show; restore hidden controls with Hidden.")
             refreshHideButton()
         } else {
             val hiddenCount = controls.hiddenCount()
@@ -251,9 +262,73 @@ class MainActivity : Activity() {
     }
 
     private fun refreshHideButton() {
-        if (::hideButton.isInitialized && ::controls.isInitialized) {
+        if (::hideButton.isInitialized && ::hiddenButton.isInitialized && ::controls.isInitialized) {
             hideButton.text = if (controls.isSelectedVisible()) "Hide" else "Show"
+            hiddenButton.text = "Hidden (${controls.hiddenCount()})"
         }
+    }
+
+    private fun showHiddenControlsDialog() {
+        val labels = controls.hiddenLabels()
+        var hiddenDialog: AlertDialog? = null
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(6), dp(18), dp(4))
+        }
+        if (labels.isEmpty()) {
+            body.addView(TextView(this).apply {
+                text = "All controls are visible. Tap Hide while arranging to remove a control from the screen."
+                setTextColor(0xFFDDD6F0.toInt())
+                textSize = 14f
+                setPadding(0, dp(8), 0, dp(8))
+            })
+        } else {
+            body.addView(TextView(this).apply {
+                text = "Hidden controls are invisible and cannot be pressed. Tap one to show it again."
+                setTextColor(0xFFDDD6F0.toInt())
+                textSize = 13f
+                setPadding(0, 0, 0, dp(10))
+            })
+            labels.forEach { name ->
+                body.addView(Button(this).apply {
+                    text = "Show $name"
+                    isAllCaps = false
+                    textSize = 13f
+                    typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                    setTextColor(0xFFF5F0FF.toInt())
+                    background = surfaceDrawable(0xFF332457.toInt(), 14, 0xFF9158E8.toInt())
+                    setOnClickListener {
+                        controls.showHiddenControl(name)
+                        refreshHideButton()
+                        hiddenDialog?.dismiss()
+                        showHiddenControlsDialog()
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                    bottomMargin = dp(6)
+                })
+            }
+            body.addView(Button(this).apply {
+                text = "Show all hidden (${labels.size})"
+                isAllCaps = false
+                textSize = 13f
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                setTextColor(0xFF0A0618.toInt())
+                background = surfaceDrawable(0xFF2CE8F5.toInt(), 14, 0xFFCFFBFF.toInt())
+                setOnClickListener {
+                    controls.showAllHidden()
+                    refreshHideButton()
+                    showStatus("All hidden controls restored")
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                topMargin = dp(6)
+            })
+        }
+        hiddenDialog = AlertDialog.Builder(this)
+            .setTitle("Hidden controls (${labels.size})")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton("Done", null)
+            .create()
+            .also { it.show(); styleDialog(it) }
     }
 
     private fun newSession(): PhoneSessionClient {
@@ -359,8 +434,8 @@ class MainActivity : Activity() {
         val sensitivityLabel = settingLabel()
         val sensitivity = SeekBar(this).apply { max = 150; progress = saved.sensitivityPercent - 50 }
         listOf(hapticsSlider, deadZone, sensitivity).forEach {
-            it.progressTintList = ColorStateList.valueOf(0xFF62D9EE.toInt())
-            it.thumbTintList = ColorStateList.valueOf(0xFFD4F7FF.toInt())
+            it.progressTintList = ColorStateList.valueOf(0xFF2CE8F5.toInt())
+            it.thumbTintList = ColorStateList.valueOf(0xFFFF4FD8.toInt())
         }
         fun updateSettings() {
             val zone = deadZone.progress
@@ -387,14 +462,59 @@ class MainActivity : Activity() {
         body.addView(sensitivityLabel); body.addView(sensitivity)
         body.addView(CheckBox(this).apply {
             text = "Invert both stick Y axes"
-            setTextColor(0xFFDDE8F4.toInt())
-            buttonTintList = ColorStateList.valueOf(0xFF62D9EE.toInt())
+            setTextColor(0xFFF0EAFF.toInt())
+            buttonTintList = ColorStateList.valueOf(0xFF2CE8F5.toInt())
             isChecked = saved.invertStickY
             setOnCheckedChangeListener { _, enabled ->
                 input.setInvertY(enabled)
                 preferences.saveInvertStickY(enabled)
             }
         })
+        body.addView(TextView(this).apply {
+            text = "Background"
+            setTextColor(0xFFC7FF3D.toInt())
+            textSize = 13f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setPadding(0, dp(14), 0, dp(4))
+        })
+        val visibilityLabel = settingLabel()
+        val visibilitySlider = SeekBar(this).apply {
+            max = 100
+            progress = preferences.backgroundVisibility()
+            progressTintList = ColorStateList.valueOf(0xFFFF4FD8.toInt())
+            thumbTintList = ColorStateList.valueOf(0xFF2CE8F5.toInt())
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    visibilityLabel.text = "Background visibility: $progress%"
+                    preferences.saveBackgroundVisibility(progress)
+                    applyBackground()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        visibilityLabel.text = "Background visibility: ${visibilitySlider.progress}%"
+        val showVisibility = preferences.backgroundMode() != "gradient"
+        visibilityLabel.visibility = if (showVisibility) View.VISIBLE else View.GONE
+        visibilitySlider.visibility = if (showVisibility) View.VISIBLE else View.GONE
+        val liveWallpaper = CheckBox(this).apply {
+            text = "Live screen wallpaper (phone's animated wallpaper)"
+            setTextColor(0xFFF0EAFF.toInt())
+            buttonTintList = ColorStateList.valueOf(0xFFFF4FD8.toInt())
+            isChecked = preferences.backgroundMode() == "live"
+            setOnCheckedChangeListener { _, enabled ->
+                val mode = if (enabled) "live" else if (preferences.backgroundUri().isNotBlank()) "photo" else "gradient"
+                preferences.saveBackgroundMode(mode)
+                applyBackground()
+                val show = mode != "gradient"
+                visibilityLabel.visibility = if (show) View.VISIBLE else View.GONE
+                visibilitySlider.visibility = if (show) View.VISIBLE else View.GONE
+            }
+        }
+        body.addView(liveWallpaper)
+        body.addView(visibilityLabel)
+        body.addView(visibilitySlider)
         var settingsDialog: AlertDialog? = null
         fun settingsAction(label: String, primary: Boolean = false, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit): Button =
             Button(this).apply {
@@ -406,21 +526,21 @@ class MainActivity : Activity() {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 val colors = when {
-                    danger -> intArrayOf(0xFF4A2831.toInt(), 0xFF331C23.toInt())
-                    primary -> intArrayOf(0xFF83E9F7.toInt(), 0xFF4CC9E0.toInt())
-                    else -> intArrayOf(0xFF26384C.toInt(), 0xFF192638.toInt())
+                    danger -> intArrayOf(0xFF5A2740.toInt(), 0xFF3B1830.toInt())
+                    primary -> intArrayOf(0xFF2CE8F5.toInt(), 0xFFB15CFF.toInt())
+                    else -> intArrayOf(0xFF352457.toInt(), 0xFF1D1435.toInt())
                 }
                 setTextColor(when {
-                    danger -> 0xFFFFD9DE.toInt()
-                    primary -> 0xFF06131B.toInt()
-                    else -> 0xFFE4EDF8.toInt()
+                    danger -> 0xFFFFD9E8.toInt()
+                    primary -> 0xFF0A0618.toInt()
+                    else -> 0xFFF3EEFF.toInt()
                 })
-                val shape = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors).apply {
-                    cornerRadius = dp(14).toFloat()
+                val shape = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors).apply {
+                    cornerRadius = dp(16).toFloat()
                     setStroke(dp(1), when {
-                        danger -> 0xFF7A4452.toInt()
-                        primary -> 0xFF9CF1FC.toInt()
-                        else -> 0xFF344B61.toInt()
+                        danger -> 0xFFFF4E6A.toInt()
+                        primary -> 0xFFCFFBFF.toInt()
+                        else -> 0xFF9158E8.toInt()
                     })
                 }
                 background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), shape, null)
@@ -435,13 +555,18 @@ class MainActivity : Activity() {
             settingsDialog?.dismiss()
             showProfilesDialog()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
+        body.addView(settingsAction("Open phone wallpaper picker") {
+            settingsDialog?.dismiss()
+            pickLiveWallpaper()
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
         body.addView(settingsAction("Choose background image") {
             settingsDialog?.dismiss()
             pickBackgroundImage()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
-        body.addView(settingsAction("Reset background", enabled = preferences.backgroundUri().isNotBlank()) {
+        body.addView(settingsAction("Reset background", enabled = preferences.backgroundUri().isNotBlank() || preferences.backgroundMode() != "gradient") {
             settingsDialog?.dismiss()
             preferences.clearBackgroundUri()
+            preferences.saveBackgroundMode("gradient")
             applyBackground()
             showStatus("Background reset")
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
@@ -451,8 +576,9 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
         body.addView(TextView(this).apply {
             text = "Test phone vibration"
-            setTextColor(0xFFDDE8F4.toInt())
+            setTextColor(0xFFF0EAFF.toInt())
             textSize = 14f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
             setPadding(0, dp(14), 0, dp(6))
         })
         val testButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -465,7 +591,7 @@ class MainActivity : Activity() {
         body.addView(testButtons)
         body.addView(TextView(this).apply {
             text = haptics.capabilitySummary
-            setTextColor(0xFF606873.toInt())
+            setTextColor(0xFF9A90B5.toInt())
         })
         settingsDialog = AlertDialog.Builder(this)
             .setTitle("Ghostpad settings")
@@ -586,24 +712,24 @@ class MainActivity : Activity() {
     }
 
     private fun styleDialog(dialog: AlertDialog) {
-        dialog.window?.setBackgroundDrawable(surfaceDrawable(0xFF111B29.toInt(), 24, 0xFF30465C.toInt()))
+        dialog.window?.setBackgroundDrawable(surfaceDrawable(0xF2160E2C.toInt(), 26, 0xFFA855F7.toInt()))
         val titleId = resources.getIdentifier("alertTitle", "id", "android")
         dialog.findViewById<TextView>(titleId)?.apply {
-            setTextColor(0xFFF2F7FF.toInt())
+            setTextColor(0xFFFFF7FF.toInt())
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
         }
         listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE).forEach { which ->
             dialog.getButton(which)?.apply {
                 isAllCaps = false
-                setTextColor(0xFF78E3F1.toInt())
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                background = surfaceDrawable(0xFF1A2A3B.toInt(), 14, 0xFF344D64.toInt())
+                setTextColor(0xFF2CE8F5.toInt())
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                background = surfaceDrawable(0xFF2D1F4F.toInt(), 14, 0xFF9158E8.toInt())
             }
         }
     }
 
     private fun settingLabel() = TextView(this).apply {
-        setTextColor(0xFFDDE8F4.toInt())
+        setTextColor(0xFFF0EAFF.toInt())
         textSize = 13f
         setPadding(0, dp(8), 0, 0)
     }
@@ -635,11 +761,11 @@ class MainActivity : Activity() {
         // Disconnect is only available in Settings to prevent accidental taps during play.
         connectButton.visibility = if (connected) View.GONE else View.VISIBLE
         connectButton.text = "Connect"
-        connectButton.setTextColor(0xFF06131B.toInt())
-        val shape = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xFF72F1FF.toInt(), 0xFFA84FFF.toInt())).apply {
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), 0xFFBDFBFF.toInt())
+        connectButton.setTextColor(0xFF0A0618.toInt())
+        val shape = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xFF2CE8F5.toInt(), 0xFFFF4FD8.toInt())).apply {
+            cornerRadius = dp(15).toFloat()
+            setStroke(dp(1), 0xFFCFFBFF.toInt())
         }
         connectButton.background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), shape, null)
         toolbar.visibility = if (connected) View.GONE else View.VISIBLE
@@ -681,9 +807,9 @@ class MainActivity : Activity() {
                 status.tag = message
                 status.contentDescription = "Connection status: $message. Tap to read the full message."
                 status.setTextColor(when {
-                    connectedNow -> 0xFF7BE3A2.toInt()
-                    message.startsWith("Disconnected", ignoreCase = true) -> 0xFFFFB4A8.toInt()
-                    else -> 0xFF9BC9DF.toInt()
+                    connectedNow -> 0xFF7BFFB2.toInt()
+                    message.startsWith("Disconnected", ignoreCase = true) -> 0xFFFF9BB0.toInt()
+                    else -> 0xFFC4B4E8.toInt()
                 })
             }
         }
@@ -721,6 +847,23 @@ class MainActivity : Activity() {
         startActivityForResult(intent, backgroundRequestCode)
     }
 
+    private fun pickLiveWallpaper() {
+        try {
+            startActivity(Intent(Intent.ACTION_SET_WALLPAPER))
+        } catch (_: ActivityNotFoundException) {
+            showStatus("This phone has no wallpaper picker")
+        }
+    }
+
+    private fun defaultBackground(): GradientDrawable = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(0xFF090617.toInt(), 0xFF170C2C.toInt(), 0xFF070613.toInt()))
+
+    private fun scrim(): GradientDrawable {
+        val alpha = (0xC8 - (preferences.backgroundVisibility() / 100f) * 0xB0).toInt().coerceIn(0x18, 0xC8)
+        return GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf((alpha shl 24) or 0x090617, (alpha shl 24) or 0x170C2C, (alpha shl 24) or 0x070613))
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != backgroundRequestCode || resultCode != Activity.RESULT_OK) return
@@ -728,6 +871,7 @@ class MainActivity : Activity() {
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             preferences.saveBackgroundUri(uri.toString())
+            preferences.saveBackgroundMode("photo")
             applyBackground()
             showStatus("Background image set")
         } catch (_: SecurityException) {
@@ -736,10 +880,21 @@ class MainActivity : Activity() {
     }
 
     private fun applyBackground() {
-        val uriString = preferences.backgroundUri()
+        val mode = preferences.backgroundMode()
+        if (mode == "live") {
+            // Show the phone's current (possibly animated) live wallpaper behind the controls.
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            appRoot.background = scrim()
+            controls.backgroundImageEnabled = true
+            controls.invalidate()
+            return
+        }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        window.setBackgroundDrawable(ColorDrawable(0xFF090617.toInt()))
+        val uriString = if (mode == "photo") preferences.backgroundUri() else ""
         if (uriString.isBlank()) {
-            appRoot.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFF070812.toInt(), 0xFF120B22.toInt(), 0xFF05070D.toInt()))
+            appRoot.background = defaultBackground()
             controls.backgroundImageEnabled = false
             controls.invalidate()
             return
@@ -752,17 +907,17 @@ class MainActivity : Activity() {
             val image = BitmapDrawable(resources, bitmap).apply {
                 gravity = Gravity.FILL
             }
-            val overlay = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xB8070812.toInt(), 0xB8120B22.toInt(), 0xB805070D.toInt()))
-            appRoot.background = LayerDrawable(arrayOf(image, overlay))
+            appRoot.background = LayerDrawable(arrayOf(image, scrim()))
             controls.backgroundImageEnabled = true
             controls.invalidate()
         } catch (_: SecurityException) {
             preferences.clearBackgroundUri()
+            preferences.saveBackgroundMode("gradient")
             applyBackground()
             showStatus("Saved background permission expired; background reset")
         } catch (_: java.io.IOException) {
             preferences.clearBackgroundUri()
+            preferences.saveBackgroundMode("gradient")
             applyBackground()
             showStatus("Saved background image could not be read; background reset")
         }
