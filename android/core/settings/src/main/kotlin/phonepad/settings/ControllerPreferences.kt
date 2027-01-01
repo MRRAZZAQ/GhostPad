@@ -46,12 +46,18 @@ class ControllerPreferences(context: Context) {
 
     fun clearBackgroundUri() = store.edit().remove("background_uri").apply()
 
-    /** "gradient" (default), "photo" (picked image), or "live" (phone's live wallpaper). */
+    fun backgroundVideoUri(): String = store.getString("background_video_uri", "") ?: ""
+
+    fun saveBackgroundVideoUri(uri: String) = store.edit().putString("background_video_uri", uri).apply()
+
+    fun clearBackgroundVideoUri() = store.edit().remove("background_video_uri").apply()
+
+    /** "gradient" (default), "photo" (picked image), or "video" (looping background clip). */
     fun backgroundMode(): String = store.getString("background_mode", "gradient") ?: "gradient"
 
     fun saveBackgroundMode(mode: String) = store.edit().putString("background_mode", mode).apply()
 
-    /** How visible the photo or live wallpaper is behind the controls (0–100%). */
+    /** How visible the photo or video is behind the controls (0–100%). */
     fun backgroundVisibility(): Int = store.getInt("background_visibility", 55).coerceIn(0, 100)
 
     fun saveBackgroundVisibility(percent: Int) = store.edit().putInt("background_visibility", percent.coerceIn(0, 100)).apply()

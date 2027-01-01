@@ -2,18 +2,19 @@ package com.phonepad.android
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
-import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.Typeface
+import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.ImageView
 import android.net.wifi.WifiManager
@@ -22,6 +23,8 @@ import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -58,12 +61,17 @@ class MainActivity : Activity() {
     private lateinit var haptics: PhoneHaptics
     private lateinit var preferences: ControllerPreferences
     private lateinit var appRoot: LinearLayout
+    private lateinit var rootFrame: FrameLayout
+    private var backgroundVideoView: TextureView? = null
+    private var backgroundPlayer: MediaPlayer? = null
+    private var activeVideoUri: String? = null
     private var session: PhoneSessionClient? = null
     @Volatile private var sessionEpoch = 0
     private var wifiLock: WifiManager.WifiLock? = null
     private var connected = false
 
     private val backgroundRequestCode = 8421
+    private val videoRequestCode = 8422
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +91,7 @@ class MainActivity : Activity() {
 
     private fun buildLayout(): View {
         val frame = FrameLayout(this)
+        rootFrame = frame
         appRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = defaultBackground()
@@ -498,24 +507,39 @@ class MainActivity : Activity() {
         val showVisibility = preferences.backgroundMode() != "gradient"
         visibilityLabel.visibility = if (showVisibility) View.VISIBLE else View.GONE
         visibilitySlider.visibility = if (showVisibility) View.VISIBLE else View.GONE
-        val liveWallpaper = CheckBox(this).apply {
-            text = "Live screen wallpaper (phone's animated wallpaper)"
+        fun refreshVisibilityControls() {
+            val show = preferences.backgroundMode() != "gradient"
+            visibilityLabel.visibility = if (show) View.VISIBLE else View.GONE
+            visibilitySlider.visibility = if (show) View.VISIBLE else View.GONE
+        }
+        var settingsDialog: AlertDialog? = null
+        body.addView(CheckBox(this).apply {
+            text = "Loop a short video behind the controls"
             setTextColor(0xFFF0EAFF.toInt())
             buttonTintList = ColorStateList.valueOf(0xFFFF4FD8.toInt())
-            isChecked = preferences.backgroundMode() == "live"
+            isChecked = preferences.backgroundMode() == "video" && preferences.backgroundVideoUri().isNotBlank()
             setOnCheckedChangeListener { _, enabled ->
-                val mode = if (enabled) "live" else if (preferences.backgroundUri().isNotBlank()) "photo" else "gradient"
-                preferences.saveBackgroundMode(mode)
+                if (enabled) {
+                    if (preferences.backgroundVideoUri().isBlank()) {
+                        showStatus("Tap Choose background video below")
+                        return@setOnCheckedChangeListener
+                    }
+                    preferences.saveBackgroundMode("video")
+                } else {
+                    preferences.saveBackgroundMode(if (preferences.backgroundUri().isNotBlank()) "photo" else "gradient")
+                }
                 applyBackground()
-                val show = mode != "gradient"
-                visibilityLabel.visibility = if (show) View.VISIBLE else View.GONE
-                visibilitySlider.visibility = if (show) View.VISIBLE else View.GONE
+                refreshVisibilityControls()
             }
-        }
-        body.addView(liveWallpaper)
+        })
         body.addView(visibilityLabel)
         body.addView(visibilitySlider)
-        var settingsDialog: AlertDialog? = null
+        body.addView(TextView(this).apply {
+            text = "A short clip loops silently in the background; buttons and sticks stay unchanged."
+            setTextColor(0xFFB9A8D9.toInt())
+            textSize = 11f
+            setPadding(0, dp(2), 0, dp(4))
+        })
         fun settingsAction(label: String, primary: Boolean = false, danger: Boolean = false, enabled: Boolean = true, onClick: () -> Unit): Button =
             Button(this).apply {
                 text = label
@@ -555,17 +579,18 @@ class MainActivity : Activity() {
             settingsDialog?.dismiss()
             showProfilesDialog()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
-        body.addView(settingsAction("Open phone wallpaper picker") {
+        body.addView(settingsAction("Choose background video") {
             settingsDialog?.dismiss()
-            pickLiveWallpaper()
+            pickBackgroundVideo()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
         body.addView(settingsAction("Choose background image") {
             settingsDialog?.dismiss()
             pickBackgroundImage()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
-        body.addView(settingsAction("Reset background", enabled = preferences.backgroundUri().isNotBlank() || preferences.backgroundMode() != "gradient") {
+        body.addView(settingsAction("Reset background", enabled = preferences.backgroundUri().isNotBlank() || preferences.backgroundVideoUri().isNotBlank() || preferences.backgroundMode() != "gradient") {
             settingsDialog?.dismiss()
             preferences.clearBackgroundUri()
+            preferences.clearBackgroundVideoUri()
             preferences.saveBackgroundMode("gradient")
             applyBackground()
             showStatus("Background reset")
@@ -847,12 +872,12 @@ class MainActivity : Activity() {
         startActivityForResult(intent, backgroundRequestCode)
     }
 
-    private fun pickLiveWallpaper() {
-        try {
-            startActivity(Intent(Intent.ACTION_SET_WALLPAPER))
-        } catch (_: ActivityNotFoundException) {
-            showStatus("This phone has no wallpaper picker")
+    private fun pickBackgroundVideo() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "video/*"
         }
+        startActivityForResult(intent, videoRequestCode)
     }
 
     private fun defaultBackground(): GradientDrawable = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -866,32 +891,132 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != backgroundRequestCode || resultCode != Activity.RESULT_OK) return
+        if (resultCode != Activity.RESULT_OK) return
         val uri = data?.data ?: return
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            preferences.saveBackgroundUri(uri.toString())
-            preferences.saveBackgroundMode("photo")
-            applyBackground()
-            showStatus("Background image set")
+            if (requestCode == videoRequestCode) {
+                preferences.saveBackgroundVideoUri(uri.toString())
+                preferences.saveBackgroundMode("video")
+                applyBackground()
+                showStatus("Background video set — loops behind controls")
+            } else if (requestCode == backgroundRequestCode) {
+                preferences.saveBackgroundUri(uri.toString())
+                preferences.saveBackgroundMode("photo")
+                applyBackground()
+                showStatus("Background image set")
+            }
         } catch (_: SecurityException) {
-            showStatus("Could not keep background image permission")
+            showStatus("Could not keep background permission")
+        }
+    }
+
+    private val videoSurfaceListener = object : TextureView.SurfaceTextureListener {
+        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+            updateVideoTransform(width, height)
+            val uri = preferences.backgroundVideoUri()
+            if (preferences.backgroundMode() == "video" && uri.isNotBlank()) startBackgroundVideo(uri)
+        }
+        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = updateVideoTransform(width, height)
+        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+            releaseBackgroundVideo()
+            return true
+        }
+        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    }
+
+    private fun ensureVideoView(): TextureView {
+        backgroundVideoView?.let { return it }
+        // Added at index 0 so the video always stays strictly behind appRoot and every button.
+        val view = TextureView(this).apply { surfaceTextureListener = videoSurfaceListener }
+        backgroundVideoView = view
+        rootFrame.addView(view, 0, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        return view
+    }
+
+    private fun updateVideoTransform(viewWidth: Int, viewHeight: Int) {
+        val view = backgroundVideoView ?: return
+        if (viewWidth <= 0 || viewHeight <= 0) return
+        val videoWidth = backgroundPlayer?.videoWidth?.takeIf { it > 0 } ?: viewWidth
+        val videoHeight = backgroundPlayer?.videoHeight?.takeIf { it > 0 } ?: viewHeight
+        val scale = maxOf(viewWidth.toFloat() / videoWidth, viewHeight.toFloat() / videoHeight)
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate((viewWidth - videoWidth * scale) / 2f, (viewHeight - videoHeight * scale) / 2f)
+        }
+        view.setTransform(matrix)
+    }
+
+    private fun releaseBackgroundVideo() {
+        backgroundPlayer?.let { player ->
+            try { player.stop() } catch (_: Exception) { }
+            try { player.release() } catch (_: Exception) { }
+        }
+        backgroundPlayer = null
+        activeVideoUri = null
+    }
+
+    private fun resetBrokenVideo(message: String) {
+        releaseBackgroundVideo()
+        backgroundVideoView?.visibility = View.GONE
+        preferences.clearBackgroundVideoUri()
+        preferences.saveBackgroundMode(if (preferences.backgroundUri().isNotBlank()) "photo" else "gradient")
+        applyBackground()
+        showStatus(message)
+    }
+
+    private fun startBackgroundVideo(uriString: String) {
+        val view = backgroundVideoView ?: return
+        val surface = view.surfaceTexture ?: return
+        releaseBackgroundVideo()
+        try {
+            val player = MediaPlayer().apply {
+                setDataSource(this@MainActivity, Uri.parse(uriString))
+                isLooping = true
+                setVolume(0f, 0f)
+                setOnVideoSizeChangedListener { _, w, h ->
+                    updateVideoTransform(view.width, view.height)
+                }
+                setOnPreparedListener { mp ->
+                    updateVideoTransform(view.width, view.height)
+                    mp.start()
+                }
+                setOnErrorListener { mp, _, _ ->
+                    mp.release()
+                    backgroundPlayer = null
+                    resetBrokenVideo("Background video could not be played; background reset")
+                    true
+                }
+                setSurface(Surface(surface))
+                prepareAsync()
+            }
+            backgroundPlayer = player
+            activeVideoUri = uriString
+        } catch (_: Exception) {
+            resetBrokenVideo("Background video could not be read; background reset")
         }
     }
 
     private fun applyBackground() {
         val mode = preferences.backgroundMode()
-        if (mode == "live") {
-            // Show the phone's current (possibly animated) live wallpaper behind the controls.
-            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            appRoot.background = scrim()
+        window.setBackgroundDrawable(ColorDrawable(0xFF090617.toInt()))
+        if (mode == "video" && preferences.backgroundVideoUri().isNotBlank()) {
+            val uri = preferences.backgroundVideoUri()
+            val view = ensureVideoView()
+            view.visibility = View.VISIBLE
+            // Translucent scrim covers the whole frame so the video is evenly visible
+            // behind every button; the video view is never a touch target.
+            rootFrame.background = scrim()
+            appRoot.background = null
             controls.backgroundImageEnabled = true
             controls.invalidate()
+            if (activeVideoUri != uri) startBackgroundVideo(uri)
             return
         }
-        window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-        window.setBackgroundDrawable(ColorDrawable(0xFF090617.toInt()))
+        rootFrame.background = null
+        releaseBackgroundVideo()
+        backgroundVideoView?.visibility = View.GONE
         val uriString = if (mode == "photo") preferences.backgroundUri() else ""
         if (uriString.isBlank()) {
             appRoot.background = defaultBackground()
@@ -930,7 +1055,15 @@ class MainActivity : Activity() {
             stroke?.let { setStroke(dp(1), it) }
         }
 
+    override fun onStart() {
+        super.onStart()
+        if (preferences.backgroundMode() == "video" && backgroundPlayer != null && backgroundPlayer?.isPlaying == false) {
+            try { backgroundPlayer?.start() } catch (_: Exception) { }
+        }
+    }
+
     override fun onStop() {
+        try { if (backgroundPlayer?.isPlaying == true) backgroundPlayer?.pause() } catch (_: Exception) { }
         session?.close()
         session = newSession()
         if (::controls.isInitialized) controls.reset()
@@ -941,6 +1074,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        releaseBackgroundVideo()
         session?.close()
         releaseLowLatencyWifi()
         haptics.stop()

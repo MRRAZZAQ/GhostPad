@@ -472,7 +472,7 @@ class ControllerSurface(
         // Tight hit area to reduce accidental presses; visual remains the same.
         val hit = radius * 1.08f
         bounds[target] = RectF(cx - hit, height * p.y - hit, cx + hit, height * p.y + hit)
-        // Neon glow makes buttons pop over a bright photo or live wallpaper.
+        // Neon glow makes buttons pop over a bright photo or video background.
         paint.color = 0x9904020C.toInt()
         paint.setShadowLayer(dp(if (pressed) 16 else 10).toFloat(), 0f, 0f, withAlpha(color, if (pressed) 0xEE else 0x99))
         canvas.drawCircle(cx, cy + depth * .55f, radius * 1.05f, paint)
