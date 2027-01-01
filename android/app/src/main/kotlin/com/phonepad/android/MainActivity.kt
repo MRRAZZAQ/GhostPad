@@ -5,13 +5,13 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.Typeface
 import android.media.MediaPlayer
@@ -63,6 +63,8 @@ class MainActivity : Activity() {
     private lateinit var appRoot: LinearLayout
     private lateinit var rootFrame: FrameLayout
     private var backgroundVideoView: TextureView? = null
+    private var backgroundPhotoView: View? = null
+    private var backgroundScrimView: View? = null
     private var backgroundPlayer: MediaPlayer? = null
     private var activeVideoUri: String? = null
     private var session: PhoneSessionClient? = null
@@ -177,9 +179,19 @@ class MainActivity : Activity() {
             contentDescription = "Ghostpad settings"
             setOnClickListener { showSettingsDialog() }
         }
-        frame.addView(appRoot, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT))
+        // Full-screen background stack: video, photo, scrim, then all controls on top.
+        val fullScreen = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        backgroundVideoView = TextureView(this).apply {
+            surfaceTextureListener = videoSurfaceListener
+            visibility = View.GONE
+        }
+        frame.addView(backgroundVideoView, fullScreen)
+        backgroundPhotoView = View(this).apply { visibility = View.GONE }
+        frame.addView(backgroundPhotoView, fullScreen)
+        backgroundScrimView = View(this).apply { visibility = View.GONE }
+        frame.addView(backgroundScrimView, fullScreen)
+        frame.addView(appRoot, fullScreen)
         frame.addView(gearButton, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.END).apply {
             topMargin = dp(8)
             marginEnd = dp(8)
@@ -925,14 +937,17 @@ class MainActivity : Activity() {
         override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
     }
 
-    private fun ensureVideoView(): TextureView {
-        backgroundVideoView?.let { return it }
-        // Added at index 0 so the video always stays strictly behind appRoot and every button.
-        val view = TextureView(this).apply { surfaceTextureListener = videoSurfaceListener }
-        backgroundVideoView = view
-        rootFrame.addView(view, 0, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        return view
+    private fun centerCrop(bitmap: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
+        if (targetWidth <= 0 || targetHeight <= 0 || bitmap.width <= 0 || bitmap.height <= 0) return bitmap
+        val targetRatio = targetWidth.toFloat() / targetHeight
+        val sourceRatio = bitmap.width.toFloat() / bitmap.height
+        return if (sourceRatio > targetRatio) {
+            val cropWidth = (bitmap.height * targetRatio).toInt().coerceIn(1, bitmap.width)
+            Bitmap.createBitmap(bitmap, (bitmap.width - cropWidth) / 2, 0, cropWidth, bitmap.height)
+        } else {
+            val cropHeight = (bitmap.width / targetRatio).toInt().coerceIn(1, bitmap.height)
+            Bitmap.createBitmap(bitmap, 0, (bitmap.height - cropHeight) / 2, bitmap.width, cropHeight)
+        }
     }
 
     private fun updateVideoTransform(viewWidth: Int, viewHeight: Int) {
@@ -1001,24 +1016,29 @@ class MainActivity : Activity() {
     private fun applyBackground() {
         val mode = preferences.backgroundMode()
         window.setBackgroundDrawable(ColorDrawable(0xFF090617.toInt()))
+        rootFrame.background = null
+        val mediaActive = mode == "video" || mode == "photo"
+        toolbar.background = surfaceDrawable(
+            if (mediaActive) 0xBB140C2A.toInt() else 0xEE140C2A.toInt(), 24, 0xFFA855F7.toInt())
+        backgroundScrimView?.apply {
+            background = if (mediaActive) scrim() else null
+            visibility = if (mediaActive) View.VISIBLE else View.GONE
+        }
         if (mode == "video" && preferences.backgroundVideoUri().isNotBlank()) {
             val uri = preferences.backgroundVideoUri()
-            val view = ensureVideoView()
-            view.visibility = View.VISIBLE
-            // Translucent scrim covers the whole frame so the video is evenly visible
-            // behind every button; the video view is never a touch target.
-            rootFrame.background = scrim()
+            backgroundPhotoView?.visibility = View.GONE
+            backgroundVideoView?.visibility = View.VISIBLE
             appRoot.background = null
             controls.backgroundImageEnabled = true
             controls.invalidate()
             if (activeVideoUri != uri) startBackgroundVideo(uri)
             return
         }
-        rootFrame.background = null
         releaseBackgroundVideo()
         backgroundVideoView?.visibility = View.GONE
         val uriString = if (mode == "photo") preferences.backgroundUri() else ""
         if (uriString.isBlank()) {
+            backgroundPhotoView?.apply { background = null; visibility = View.GONE }
             appRoot.background = defaultBackground()
             controls.backgroundImageEnabled = false
             controls.invalidate()
@@ -1029,10 +1049,15 @@ class MainActivity : Activity() {
             val bitmap = contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream)
             } ?: throw java.io.IOException("Image could not be decoded")
-            val image = BitmapDrawable(resources, bitmap).apply {
-                gravity = Gravity.FILL
+            val width = rootFrame.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+            val height = rootFrame.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            // Center-crop to fill the entire screen edge to edge with no bars or stretching.
+            val cropped = centerCrop(bitmap, width, height)
+            backgroundPhotoView?.apply {
+                background = BitmapDrawable(resources, cropped).apply { gravity = Gravity.FILL }
+                visibility = View.VISIBLE
             }
-            appRoot.background = LayerDrawable(arrayOf(image, scrim()))
+            appRoot.background = null
             controls.backgroundImageEnabled = true
             controls.invalidate()
         } catch (_: SecurityException) {
