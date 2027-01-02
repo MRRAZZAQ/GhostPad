@@ -7,7 +7,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
+import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
@@ -68,7 +68,10 @@ class MainActivity : Activity() {
     private var backgroundPhotoView: View? = null
     private var backgroundScrimView: View? = null
     private var backgroundPlayer: MediaPlayer? = null
+    private var pendingVideoUri: String? = null
     private var activeVideoUri: String? = null
+    private var videoFrameBitmap: Bitmap? = null
+    private var lastVideoFrameMs = 0L
     private var session: PhoneSessionClient? = null
     @Volatile private var sessionEpoch = 0
     private var wifiLock: WifiManager.WifiLock? = null
@@ -83,6 +86,14 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        }
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
         }
         input = GamepadInputState()
         haptics = PhoneHaptics(this)
@@ -188,15 +199,17 @@ class MainActivity : Activity() {
         // Full-screen background stack: video, photo, scrim, then all controls on top.
         val fullScreen = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        // Hidden decoder surface: video frames are copied into the same full-screen
+        // center-cropped image view used for photo backgrounds.
         backgroundVideoView = TextureView(this).apply {
             surfaceTextureListener = videoSurfaceListener
             visibility = View.GONE
-            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                updateVideoTransform(v.width, v.height)
-            }
         }
-        frame.addView(backgroundVideoView, fullScreen)
-        backgroundPhotoView = View(this).apply { visibility = View.GONE }
+        frame.addView(backgroundVideoView, FrameLayout.LayoutParams(1, 1))
+        backgroundPhotoView = View(this).apply {
+            background = defaultBackground()
+            visibility = View.GONE
+        }
         frame.addView(backgroundPhotoView, fullScreen)
         backgroundScrimView = View(this).apply { visibility = View.GONE }
         frame.addView(backgroundScrimView, fullScreen)
@@ -964,16 +977,20 @@ class MainActivity : Activity() {
 
     private val videoSurfaceListener = object : TextureView.SurfaceTextureListener {
         override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-            updateVideoTransform(width, height)
-            val uri = preferences.backgroundVideoUri()
+            val uri = pendingVideoUri ?: activeVideoUri?.takeIf { it.isNotBlank() } ?: preferences.backgroundVideoUri()
             if (preferences.backgroundMode() == "video" && uri.isNotBlank()) startBackgroundVideo(uri)
         }
-        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = updateVideoTransform(width, height)
+        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
         override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
             releaseBackgroundVideo()
             return true
         }
-        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+            val now = System.currentTimeMillis()
+            if (now - lastVideoFrameMs < 40) return
+            lastVideoFrameMs = now
+            renderVideoFrame()
+        }
     }
 
     private fun centerCrop(bitmap: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
@@ -989,20 +1006,58 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun updateVideoTransform(viewWidth: Int, viewHeight: Int) {
-        val view = backgroundVideoView ?: return
-        val vw = if (viewWidth > 0) viewWidth else view.width
-        val vh = if (viewHeight > 0) viewHeight else view.height
-        if (vw <= 0 || vh <= 0) return
-        val videoWidth = backgroundPlayer?.videoWidth?.takeIf { it > 0 } ?: return
-        val videoHeight = backgroundPlayer?.videoHeight?.takeIf { it > 0 } ?: return
-        // Center-crop so the video fills the whole screen edge-to-edge with no black bars.
-        val scale = maxOf(vw.toFloat() / videoWidth, vh.toFloat() / videoHeight)
-        val matrix = Matrix().apply {
-            setScale(scale, scale)
-            postTranslate((vw - videoWidth * scale) / 2f, (vh - videoHeight * scale) / 2f)
+    private var videoBufferWidth = 0
+    private var videoBufferHeight = 0
+    private var videoCroppedBitmap: Bitmap? = null
+
+    private fun configureVideoBuffer(videoW: Int, videoH: Int) {
+        if (videoW <= 0 || videoH <= 0) return
+        val scale = minOf(1f, 1280f / videoW)
+        val bufW = (videoW * scale).toInt().coerceIn(16, 1920)
+        val bufH = (videoH * scale).toInt().coerceIn(16, 1080)
+        if (bufW == videoBufferWidth && bufH == videoBufferHeight) return
+        videoBufferWidth = bufW
+        videoBufferHeight = bufH
+        videoFrameBitmap = null
+        videoCroppedBitmap = null
+        try {
+            backgroundVideoView?.surfaceTexture?.setDefaultBufferSize(bufW, bufH)
+        } catch (_: Exception) {
         }
-        view.setTransform(matrix)
+    }
+
+    // Uses the exact same full-screen center-cropped image path as photo backgrounds.
+    private fun renderVideoFrame() {
+        val view = backgroundVideoView ?: return
+        val photoView = backgroundPhotoView ?: return
+        if (preferences.backgroundMode() != "video" || backgroundPlayer == null) return
+        if (view.surfaceTexture == null) return
+        if (videoBufferWidth <= 0 || videoBufferHeight <= 0) return
+        val frame = videoFrameBitmap ?: Bitmap.createBitmap(
+            videoBufferWidth, videoBufferHeight, Bitmap.Config.ARGB_8888).also { videoFrameBitmap = it }
+        try {
+            view.getBitmap(frame)
+        } catch (_: Exception) {
+            return
+        }
+        val width = rootFrame.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val height = rootFrame.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        if (width <= 0 || height <= 0) return
+        val cropped = videoCroppedBitmap?.takeIf { it.width == width && it.height == height }
+            ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { videoCroppedBitmap = it }
+        val srcRatio = frame.width.toFloat() / frame.height
+        val dstRatio = width.toFloat() / height
+        val srcRect = if (srcRatio > dstRatio) {
+            val cropW = (frame.height * dstRatio).toInt().coerceIn(1, frame.width)
+            android.graphics.Rect((frame.width - cropW) / 2, 0, (frame.width - cropW) / 2 + cropW, frame.height)
+        } else {
+            val cropH = (frame.width / dstRatio).toInt().coerceIn(1, frame.height)
+            android.graphics.Rect(0, (frame.height - cropH) / 2, frame.width, (frame.height - cropH) / 2 + cropH)
+        }
+        android.graphics.Canvas(cropped).drawBitmap(frame, srcRect,
+            android.graphics.Rect(0, 0, width, height), null)
+        photoView.background = BitmapDrawable(resources, cropped).apply { gravity = Gravity.FILL }
+        photoView.visibility = View.VISIBLE
     }
 
     private fun releaseBackgroundVideo() {
@@ -1025,31 +1080,45 @@ class MainActivity : Activity() {
 
     private fun startBackgroundVideo(uriString: String) {
         val view = backgroundVideoView ?: return
-        val surface = view.surfaceTexture ?: return
+        val surfaceTexture = view.surfaceTexture ?: run {
+            pendingVideoUri = uriString
+            return
+        }
         releaseBackgroundVideo()
         try {
             val player = MediaPlayer().apply {
                 setDataSource(this@MainActivity, Uri.parse(uriString))
                 isLooping = true
                 setVolume(0f, 0f)
-                setOnVideoSizeChangedListener { _, _, _ ->
-                view.post { updateVideoTransform(view.width, view.height) }
-            }
-            setOnPreparedListener { mp ->
-                view.post { updateVideoTransform(view.width, view.height) }
-                mp.start()
-            }
+                setOnVideoSizeChangedListener { mp, w, h ->
+                    configureVideoBuffer(w, h)
+                    mp.videoWidth.takeIf { it > 0 }?.let { vw ->
+                        mp.videoHeight.takeIf { it > 0 }?.let { vh -> configureVideoBuffer(vw, vh) }
+                    }
+                }
+                setOnPreparedListener { mp ->
+                    configureVideoBuffer(mp.videoWidth, mp.videoHeight)
+                    mp.start()
+                }
+                setOnInfoListener { mp, what, _ ->
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                        configureVideoBuffer(mp.videoWidth, mp.videoHeight)
+                    }
+                    false
+                }
                 setOnErrorListener { mp, _, _ ->
                     mp.release()
                     backgroundPlayer = null
+                    activeVideoUri = null
                     resetBrokenVideo("Background video could not be played; background reset")
                     true
                 }
-                setSurface(Surface(surface))
+                setSurface(Surface(surfaceTexture))
                 prepareAsync()
             }
             backgroundPlayer = player
             activeVideoUri = uriString
+            pendingVideoUri = null
         } catch (_: Exception) {
             resetBrokenVideo("Background video could not be read; background reset")
         }
@@ -1068,20 +1137,22 @@ class MainActivity : Activity() {
         }
         if (mode == "video" && preferences.backgroundVideoUri().isNotBlank()) {
             val uri = preferences.backgroundVideoUri()
-            backgroundPhotoView?.visibility = View.GONE
-            val videoView = backgroundVideoView
-            videoView?.visibility = View.VISIBLE
+            backgroundPhotoView?.apply {
+                if (background == null) background = defaultBackground()
+                visibility = View.VISIBLE
+            }
+            backgroundVideoView?.visibility = View.VISIBLE
             appRoot.background = null
             controls.backgroundImageEnabled = true
             controls.invalidate()
-            if (activeVideoUri != uri) {
-                startBackgroundVideo(uri)
-            } else {
-                videoView?.post { updateVideoTransform(videoView.width, videoView.height) }
-            }
+            if (activeVideoUri != uri) startBackgroundVideo(uri)
             return
         }
         releaseBackgroundVideo()
+        videoBufferWidth = 0
+        videoBufferHeight = 0
+        videoFrameBitmap = null
+        videoCroppedBitmap = null
         backgroundVideoView?.visibility = View.GONE
         val uriString = if (mode == "photo") preferences.backgroundUri() else ""
         if (uriString.isBlank()) {
