@@ -185,6 +185,9 @@ class MainActivity : Activity() {
         backgroundVideoView = TextureView(this).apply {
             surfaceTextureListener = videoSurfaceListener
             visibility = View.GONE
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                updateVideoTransform(v.width, v.height)
+            }
         }
         frame.addView(backgroundVideoView, fullScreen)
         backgroundPhotoView = View(this).apply { visibility = View.GONE }
@@ -952,13 +955,16 @@ class MainActivity : Activity() {
 
     private fun updateVideoTransform(viewWidth: Int, viewHeight: Int) {
         val view = backgroundVideoView ?: return
-        if (viewWidth <= 0 || viewHeight <= 0) return
-        val videoWidth = backgroundPlayer?.videoWidth?.takeIf { it > 0 } ?: viewWidth
-        val videoHeight = backgroundPlayer?.videoHeight?.takeIf { it > 0 } ?: viewHeight
-        val scale = maxOf(viewWidth.toFloat() / videoWidth, viewHeight.toFloat() / videoHeight)
+        val vw = if (viewWidth > 0) viewWidth else view.width
+        val vh = if (viewHeight > 0) viewHeight else view.height
+        if (vw <= 0 || vh <= 0) return
+        val videoWidth = backgroundPlayer?.videoWidth?.takeIf { it > 0 } ?: return
+        val videoHeight = backgroundPlayer?.videoHeight?.takeIf { it > 0 } ?: return
+        // Center-crop so the video fills the whole screen edge-to-edge with no black bars.
+        val scale = maxOf(vw.toFloat() / videoWidth, vh.toFloat() / videoHeight)
         val matrix = Matrix().apply {
             setScale(scale, scale)
-            postTranslate((viewWidth - videoWidth * scale) / 2f, (viewHeight - videoHeight * scale) / 2f)
+            postTranslate((vw - videoWidth * scale) / 2f, (vh - videoHeight * scale) / 2f)
         }
         view.setTransform(matrix)
     }
@@ -990,13 +996,13 @@ class MainActivity : Activity() {
                 setDataSource(this@MainActivity, Uri.parse(uriString))
                 isLooping = true
                 setVolume(0f, 0f)
-                setOnVideoSizeChangedListener { _, w, h ->
-                    updateVideoTransform(view.width, view.height)
-                }
-                setOnPreparedListener { mp ->
-                    updateVideoTransform(view.width, view.height)
-                    mp.start()
-                }
+                setOnVideoSizeChangedListener { _, _, _ ->
+                view.post { updateVideoTransform(view.width, view.height) }
+            }
+            setOnPreparedListener { mp ->
+                view.post { updateVideoTransform(view.width, view.height) }
+                mp.start()
+            }
                 setOnErrorListener { mp, _, _ ->
                     mp.release()
                     backgroundPlayer = null
@@ -1027,11 +1033,16 @@ class MainActivity : Activity() {
         if (mode == "video" && preferences.backgroundVideoUri().isNotBlank()) {
             val uri = preferences.backgroundVideoUri()
             backgroundPhotoView?.visibility = View.GONE
-            backgroundVideoView?.visibility = View.VISIBLE
+            val videoView = backgroundVideoView
+            videoView?.visibility = View.VISIBLE
             appRoot.background = null
             controls.backgroundImageEnabled = true
             controls.invalidate()
-            if (activeVideoUri != uri) startBackgroundVideo(uri)
+            if (activeVideoUri != uri) {
+                startBackgroundVideo(uri)
+            } else {
+                videoView?.post { updateVideoTransform(videoView.width, videoView.height) }
+            }
             return
         }
         releaseBackgroundVideo()
