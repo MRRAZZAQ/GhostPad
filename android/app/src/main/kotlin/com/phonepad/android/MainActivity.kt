@@ -84,7 +84,6 @@ class MainActivity : Activity() {
             window.attributes.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        showSystemBars()
         input = GamepadInputState()
         haptics = PhoneHaptics(this)
         preferences = ControllerPreferences(this)
@@ -93,6 +92,7 @@ class MainActivity : Activity() {
         input.configure(saved.deadZonePercent / 100f, saved.sensitivityPercent / 100f)
         input.setInvertY(saved.invertStickY)
         setContentView(buildLayout())
+        showSystemBars()
         applyBackground()
         session = newSession()
     }
@@ -864,9 +864,13 @@ class MainActivity : Activity() {
     private fun hideSystemBars() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let {
-                it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            try {
+                window.insetsController?.let {
+                    it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } catch (_: NullPointerException) {
+                // Some OEM builds can throw before decor is ready.
             }
         } else {
             @Suppress("DEPRECATION")
@@ -882,9 +886,13 @@ class MainActivity : Activity() {
     private fun showSystemBars() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let {
-                it.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            try {
+                window.insetsController?.let {
+                    it.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } catch (_: NullPointerException) {
+                // Some OEM builds can throw before decor is ready.
             }
         } else {
             @Suppress("DEPRECATION")
